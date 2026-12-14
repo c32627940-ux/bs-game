@@ -1,0 +1,6 @@
+{
+  "name": "Zone 6: ATL Trenches",
+  "description": "A GTA-style 3D urban gang turf war and tactical shootout set in Atlanta's Zone 6 neighborhoods with two rival gangs, distinct blocks, AI crews, and AAA gunplay.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

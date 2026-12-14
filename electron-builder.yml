@@ -1,0 +1,36 @@
+appId: com.zone6.atltrenches
+productName: Zone 6 ATL Trenches
+copyright: Copyright © 2026 Zone 6 ATL Trenches
+
+directories:
+  buildResources: electron/assets
+  output: release
+
+files:
+  - dist/**/*
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/assets/icon.png
+  - electron/assets/icon.ico
+  - package.json
+
+asar: true
+
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+  icon: electron/assets/icon.ico
+  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+
+portable:
+  artifactName: "Zone6-ATL-Trenches-Portable-${version}.exe"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Zone 6 ATL Trenches
