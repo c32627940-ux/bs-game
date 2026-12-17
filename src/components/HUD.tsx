@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BlackMarketGearId,
+  CapturedPhoto,
+  CrewOrderMode,
   EmoteId,
   GANG_SIGN_INFO,
   GANGS,
@@ -9,6 +11,12 @@ import {
   HudSnapshot,
   HustleType,
   PrisonWeaponId,
+  RpChainId,
+  RpChatMode,
+  RpHatId,
+  RpInventory,
+  RpOutfitId,
+  RpWalkStyle,
   SHOP_INVENTORIES,
   SHOP_TYPE_META,
   STORE_CATALOG,
@@ -18,9 +26,13 @@ import {
   WeaponId,
   WeatherMode,
 } from '../game/types';
+import { RP_QUICK_ACTIONS } from '../game/rpSystem';
+import { AutoCustomsModal } from './AutoCustomsModal';
 import { BurnerPhone, PhoneAppId, PhoneServiceId } from './BurnerPhone';
+import { CeeLoDiceModal } from './CeeLoDiceModal';
 import { EmoteWheel } from './EmoteWheel';
 import { Minimap, MinimapMode } from './Minimap';
+import { RpHubModal } from './RpHubModal';
 import { TerritoryMapModal } from './TerritoryMapModal';
 
 interface HUDProps {
@@ -49,8 +61,43 @@ interface HUDProps {
   onCallService: (service: PhoneServiceId) => void;
   onBuyBlackMarketWeapon: (wid: WeaponId) => void;
   onBuyBlackMarketGear: (item: BlackMarketGearId) => void;
+  capturedPhotos: CapturedPhoto[];
+  onCapturePhoto: () => Promise<void>;
+  onDeletePhoto: (id: string) => void;
+  onToggleStudioBeat: () => void;
+  onSelectStudioBeat: (idx: number) => void;
+  onRallyFromRing: () => void;
+  onSetCustomWaypoint: (x: number, z: number, label: string) => void;
+  onClearCustomWaypoint: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  // Expanded Immersive RP callbacks
+  onToggleRpHub: () => void;
+  onCloseRpHub: () => void;
+  onCloseRpChat: () => void;
+  onSubmitRpChat: (mode: RpChatMode, text: string) => void;
+  onEquipOrBuyOutfit: (id: RpOutfitId) => void;
+  onEquipOrBuyChain: (id: RpChainId) => void;
+  onEquipOrBuyHat: (id: RpHatId) => void;
+  onSetWalkStyle: (style: RpWalkStyle) => void;
+  onSetStreetBio: (bio: string) => void;
+  onSetCrewOrderMode: (mode: CrewOrderMode) => void;
+  onUseRpItem: (item: keyof RpInventory) => void;
+  onSprayGraffiti: () => void;
+  onOpenCeeLoDice: () => void;
+  onCloseCeeLoDice: () => void;
+  onSetCeeLoStake: (stake: number) => void;
+  onRollCeeLoDice: () => void;
+  onSelectNpcOption: (optionId: string) => void;
+  onCloseNpcMenu: () => void;
+  onCloseAutoCustoms: () => void;
+  onApplyAutoPaint: (hex: string, num: number, cost: number) => void;
+  onApplyAutoUnderglow: (hex: string | null, num: number | null, cost: number) => void;
+  onUpgradeAutoArmor: () => void;
+  onUpgradeAutoTurbo: () => void;
+  onRepairAndSwapPlates: () => void;
+  onRefuelActiveVehicle: () => void;
+  onLaunderDirtyCash: () => void;
 }
 
 function formatSentence(totalSeconds: number): string {
@@ -213,8 +260,8 @@ function PrisonMeleeSilhouette({
 
 const WEAPON_MODE_LABEL: Record<WeaponId, string> = {
   draco: '7.62 · Semi',
-  glock_switch: '9mm · Full Auto',
-  arp: '5.56 · Binary [N]',
+  glock_switch: '9mm · Semi-Auto',
+  arp: '5.56 · Semi-Auto',
   shotgun: '12G · Pump',
 };
 
@@ -222,19 +269,21 @@ function WeaponSilhouette({
   weaponId,
   className = 'w-16 h-6',
   color = 'currentColor',
+  hasSwitch = false,
 }: {
   weaponId: WeaponId;
   className?: string;
   color?: string;
+  hasSwitch?: boolean;
 }) {
   if (weaponId === 'glock_switch') {
     return (
       <svg viewBox="0 0 96 42" className={className} fill={color} aria-hidden="true">
         <path d="M22 8h54v8H22z" />
-        <rect x="17" y="7" width="6" height="8" rx="1" fill="#f59e0b" />
+        {hasSwitch && <rect x="17" y="7" width="6" height="8" rx="1" fill="#f59e0b" />}
         <path d="M24 16h48v4H46l-3 5H33l-1-5h-8z" opacity="0.88" />
         <path d="M24 20h11l-4 14H20z" />
-        <path d="M21 34h9l-2 7h-9z" opacity="0.78" />
+        {hasSwitch && <path d="M21 34h9l-2 7h-9z" opacity="0.78" />}
       </svg>
     );
   }
@@ -297,14 +346,57 @@ export function HUD({
   onCallService,
   onBuyBlackMarketWeapon,
   onBuyBlackMarketGear,
+  capturedPhotos,
+  onCapturePhoto,
+  onDeletePhoto,
+  onToggleStudioBeat,
+  onSelectStudioBeat,
+  onRallyFromRing,
+  onSetCustomWaypoint,
+  onClearCustomWaypoint,
   isFullscreen,
   onToggleFullscreen,
+  onToggleRpHub,
+  onCloseRpHub,
+  onCloseRpChat,
+  onSubmitRpChat,
+  onEquipOrBuyOutfit,
+  onEquipOrBuyChain,
+  onEquipOrBuyHat,
+  onSetWalkStyle,
+  onSetStreetBio,
+  onSetCrewOrderMode,
+  onUseRpItem,
+  onSprayGraffiti,
+  onOpenCeeLoDice,
+  onCloseCeeLoDice,
+  onSetCeeLoStake,
+  onRollCeeLoDice,
+  onSelectNpcOption,
+  onCloseNpcMenu,
+  onCloseAutoCustoms,
+  onApplyAutoPaint,
+  onApplyAutoUnderglow,
+  onUpgradeAutoArmor,
+  onUpgradeAutoTurbo,
+  onRepairAndSwapPlates,
+  onRefuelActiveVehicle,
+  onLaunderDirtyCash,
 }: HUDProps) {
   // Both Controls & Street Roster default CLOSED so the 3D world is clean & unobstructed!
   const [keysExpanded, setKeysExpanded] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [minimapMode, setMinimapMode] = useState<MinimapMode>('compact');
   const [phoneStartApp, setPhoneStartApp] = useState<PhoneAppId>('home');
+  const [rpChatMode, setRpChatMode] = useState<RpChatMode>('me');
+  const [rpChatText, setRpChatText] = useState('');
+  const rpChatInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (hud.rpChatOpen) {
+      requestAnimationFrame(() => rpChatInputRef.current?.focus());
+    }
+  }, [hud.rpChatOpen]);
 
   useEffect(() => {
     if (!hud.phoneOpen) {
@@ -353,7 +445,14 @@ export function HUD({
     : 0;
 
   const rpModalOpen =
-    hud.storeOpen || hud.territoryMapOpen || hud.phoneOpen || hud.emoteWheelOpen;
+    hud.storeOpen ||
+    hud.territoryMapOpen ||
+    hud.phoneOpen ||
+    hud.emoteWheelOpen ||
+    hud.rpHubOpen ||
+    hud.rpChatOpen ||
+    hud.diceGame.open ||
+    Boolean(hud.autoCustoms?.open);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -377,6 +476,10 @@ export function HUD({
   const emoteLabel: Record<EmoteId, string> = {
     none: '',
     gang_sign: GANG_SIGN_INFO[hud.playerGang].shortLabel,
+    sit: 'Sitting',
+    smoke: 'Smoking',
+    drink: 'Sipping Lean',
+    lay: 'Laying Down',
     hands_up: 'Hands Up',
     flex_cash: 'Flexing Cash',
     chill: 'Chilling',
@@ -440,6 +543,49 @@ export function HUD({
           />
         </div>
       )}
+
+      {/* DIEGETIC IN-WORLD 3D NPC SPEECH BUBBLES (Floating Over Talking Locals, Homies & Studio Artists) */}
+      {hud.phase === 'playing' &&
+        !hud.inPrison &&
+        !hud.phoneOpen &&
+        !hud.territoryMapOpen &&
+        !hud.storeOpen &&
+        !hud.rpHubOpen &&
+        !hud.diceGame.open &&
+        !hud.autoCustoms?.open &&
+        hud.worldBubbles &&
+        hud.worldBubbles.length > 0 && (
+          <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+            {hud.worldBubbles.map((b) => (
+              <div
+                key={b.id}
+                className="absolute will-change-transform"
+                style={{
+                  left: `${b.screenX}%`,
+                  top: `${b.screenY}%`,
+                  transform: `translate(-50%, -100%) scale(${b.scale})`,
+                  opacity: b.opacity,
+                }}
+              >
+                <div
+                  className="relative max-w-[235px] rounded-md bg-zinc-950/82 px-2.5 py-1.5 shadow-[0_6px_20px_rgba(0,0,0,0.55)] backdrop-blur-sm border border-white/10"
+                  style={{ borderLeftWidth: '3px', borderLeftColor: b.accent }}
+                >
+                  <div
+                    className="text-[9px] font-bold uppercase tracking-[0.12em] leading-none mb-0.5 truncate"
+                    style={{ color: b.accent }}
+                  >
+                    {b.speaker}
+                  </div>
+                  <div className="text-[11px] font-medium leading-snug text-zinc-100">
+                    “{b.text}”
+                  </div>
+                  <div className="absolute left-1/2 -bottom-[5px] -translate-x-1/2 w-2 h-2 rotate-45 bg-zinc-950/85 border-r border-b border-white/10" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
       {/* CINEMATIC LETTERBOX BARS (Deploy Swoop & Wasted/Downed) */}
       <div
@@ -561,10 +707,19 @@ export function HUD({
             <button
               type="button"
               onClick={onToggleEmoteWheel}
-              className="text-zinc-400 hover:text-white cursor-pointer transition-colors"
+              className="text-zinc-400 hover:text-white cursor-pointer transition-colors whitespace-nowrap"
             >
               Emotes <span className="text-zinc-500">B</span>
             </button>
+            {!hud.inPrison && (
+              <button
+                type="button"
+                onClick={onToggleRpHub}
+                className="text-zinc-400 hover:text-white cursor-pointer transition-colors whitespace-nowrap"
+              >
+                RP <span className="text-zinc-500">U</span>
+              </button>
+            )}
             {!hud.inPrison && (
               <button
                 type="button"
@@ -751,19 +906,111 @@ export function HUD({
       )}
 
       {/* ================================================================= */}
-      {/* TOP-RIGHT: CLEAN ROCKSTAR-STYLE CASH, STATS & WANTED STARS        */}
+      {/* TOP-RIGHT: SAINTS ROW RADIAL STATUS RING, CASH, STATS & WANTED    */}
       {/* ================================================================= */}
       <div className="fixed top-4 right-5 flex flex-col items-end gap-1.5">
-        {/* Iconic Clean Floating Cash Balance */}
-        <div className="flex items-baseline gap-2 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-          {hud.bankCash > 0 && (
-            <span className="font-mono-num text-xs font-medium text-sky-300/90">
-              Bank ${hud.bankCash.toLocaleString()}
+        <div className="flex items-center gap-3">
+          {/* Clean Floating Cash Balance */}
+          <div className="flex flex-col items-end drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+            <span className="font-mono-num text-2xl font-bold tracking-tight text-emerald-400 leading-none">
+              ${hud.cash.toLocaleString()}
             </span>
-          )}
-          <span className="font-mono-num text-2xl font-bold tracking-tight text-emerald-400 leading-none">
-            ${hud.cash.toLocaleString()}
-          </span>
+            {hud.dirtyCash > 0 && (
+              <span className="font-mono-num text-[11px] font-bold text-amber-400 mt-0.5">
+                Dirty ${hud.dirtyCash.toLocaleString()}
+              </span>
+            )}
+            {hud.bankCash > 0 && (
+              <span className="font-mono-num text-[11px] font-medium text-sky-300/90 mt-0.5">
+                Bank ${hud.bankCash.toLocaleString()}
+              </span>
+            )}
+          </div>
+
+          {/* Saints Row 2 Inspired Circular Weapon / Health / Armor / Rep Radial Ring */}
+          {(() => {
+            const hpRatio = Math.max(0, Math.min(1, hud.health / Math.max(1, hud.maxHealth)));
+            const armRatio = Math.max(0, Math.min(1, hud.armor / Math.max(1, hud.maxArmor)));
+            const repRatio = Math.max(0.08, Math.min(1, (hud.rep % 250) / 250));
+            const outerR = 26;
+            const midR = 21.5;
+            const innerR = 17.5;
+            const outerC = 2 * Math.PI * outerR;
+            const midC = 2 * Math.PI * midR;
+            const innerC = 2 * Math.PI * innerR;
+            const hasGunEquipped = !hud.inPrison && hud.ownedWeapons.length > 0 && !hud.holstered;
+            const rimCount = hasGunEquipped
+              ? `${hud.ammoInMag}`
+              : hud.inPrison
+              ? hud.prisonWeapon === 'shank'
+                ? '1'
+                : '×'
+              : `x${hud.ownedHoodCount}`;
+            return (
+              <div
+                className="relative w-[62px] h-[62px] shrink-0 rounded-full bg-[#090c14]/84 border border-white/16 shadow-[0_6px_22px_rgba(0,0,0,0.82)] flex items-center justify-center"
+                title={`HP ${hud.health}/${hud.maxHealth} · Armor ${hud.armor}/${hud.maxArmor} · Rep ${hud.rep}`}
+              >
+                <svg viewBox="0 0 62 62" className="absolute inset-0 w-full h-full -rotate-90">
+                  <circle cx="31" cy="31" r={outerR} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="3.0" />
+                  <circle cx="31" cy="31" r={midR} fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="2.4" />
+                  <circle cx="31" cy="31" r={innerR} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1.8" />
+                  <circle
+                    cx="31"
+                    cy="31"
+                    r={outerR}
+                    fill="none"
+                    stroke={hpRatio <= 0.28 ? '#ef4444' : '#f97316'}
+                    strokeWidth="3.0"
+                    strokeLinecap="round"
+                    strokeDasharray={outerC}
+                    strokeDashoffset={outerC * (1 - hpRatio)}
+                  />
+                  <circle
+                    cx="31"
+                    cy="31"
+                    r={midR}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeDasharray={midC}
+                    strokeDashoffset={midC * (1 - armRatio)}
+                  />
+                  <circle
+                    cx="31"
+                    cy="31"
+                    r={innerR}
+                    fill="none"
+                    stroke={playerGang.accentHex}
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeDasharray={innerC}
+                    strokeDashoffset={innerC * (1 - repRatio)}
+                  />
+                </svg>
+                <div className="relative z-10 flex items-center justify-center">
+                  {hud.inPrison ? (
+                    <PrisonMeleeSilhouette weaponId={hud.prisonWeapon} className="w-7 h-4 text-zinc-100" />
+                  ) : hasGunEquipped ? (
+                    <WeaponSilhouette weaponId={hud.weaponId} className="w-8 h-4 text-zinc-100" />
+                  ) : (
+                    <span
+                      className="font-display text-[11px] font-bold uppercase tracking-wider"
+                      style={{ color: playerGang.accentHex }}
+                    >
+                      {playerGang.shortName.slice(0, 3)}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className="absolute -bottom-0.5 -right-1 z-20 px-1.5 py-[1px] rounded bg-[#090c14] border border-white/20 font-mono-num text-[10px] font-bold leading-tight text-white shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
+                >
+                  {rimCount}
+                </span>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Quiet 1-Line Street Identity & Bodies Readout */}
@@ -1038,7 +1285,57 @@ export function HUD({
       {/* ================================================================= */}
       {hud.phase === 'playing' && !rpModalOpen && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
-          {hud.nearbyRpPrompt && (
+          {/* Live 4-Choice NPC Street Roleplay Interaction Menu */}
+          {hud.npcInteractionMenu && (
+            <div className="pointer-events-auto w-[21rem] bg-[#0a0e17]/95 border border-white/18 rounded-xl shadow-2xl overflow-hidden text-zinc-100">
+              <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/10 bg-[#0d1320]">
+                <div className="min-w-0">
+                  <div
+                    className="text-xs font-extrabold truncate"
+                    style={{ color: getFactionAccent(hud.npcInteractionMenu.faction) }}
+                  >
+                    {hud.npcInteractionMenu.targetName}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 truncate">
+                    {hud.npcInteractionMenu.targetRole}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseNpcMenu}
+                  className="text-[10px] font-mono-num uppercase text-zinc-400 hover:text-white px-1.5 py-0.5 border border-white/10 rounded"
+                >
+                  Esc
+                </button>
+              </div>
+              <div className="p-1.5 flex flex-col gap-1">
+                {hud.npcInteractionMenu.options.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={opt.disabled}
+                    onClick={() => onSelectNpcOption(opt.id)}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.09] disabled:opacity-40 disabled:cursor-not-allowed border border-white/8 text-left transition-colors cursor-pointer"
+                  >
+                    <span
+                      className="w-5 h-5 rounded flex items-center justify-center font-mono-num text-[11px] font-black shrink-0 bg-black/50 border border-white/15"
+                      style={{ color: opt.accent }}
+                    >
+                      {opt.keyNum}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-white leading-tight truncate">
+                        {opt.label}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 truncate">{opt.sublabel}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hud.nearbyRpPrompt && !hud.npcInteractionMenu && (
             <div
               className={`hud-panel border px-3.5 py-1.5 text-xs text-white flex items-center gap-2 whitespace-nowrap ${
                 hud.nearbyRpPrompt.kind === 'vehicle_carjack'
@@ -1371,6 +1668,8 @@ export function HUD({
                   <div>Light / Mask <strong className="text-white ml-1.5">L / H</strong></div>
                   <div>Holster / Cam <strong className="text-white ml-1.5">X / V</strong></div>
                   <div>Radar / Map <strong className="text-white ml-1.5">Z / M</strong></div>
+                  <div>RP Hub / Chat <strong className="text-sky-300 ml-1.5">U / Y</strong></div>
+                  <div>Dice / Spray Tag <strong className="text-amber-300 ml-1.5">J / K</strong></div>
                   <div>
                     {hud.rallyCooldown > 0 ? `Rally (${hud.rallyCooldown}s)` : 'Rally Crew'}
                     <strong className="text-amber-300 ml-1.5">G</strong>
@@ -1517,19 +1816,42 @@ export function HUD({
                   <span className="font-mono-num uppercase tracking-wider text-amber-300/90 truncate">
                     FM · {hud.drivingVehicle.radioStation}
                   </span>
-                  <span className="font-mono-num text-zinc-400 shrink-0">
-                    CHASSIS{' '}
-                    <strong className="text-zinc-200">
-                      {Math.round(
-                        (hud.drivingVehicle.hp / Math.max(1, hud.drivingVehicle.maxHp)) * 100
-                      )}
-                      %
-                    </strong>
-                  </span>
+                  <div className="flex items-center gap-2.5 shrink-0 font-mono-num tabular-nums">
+                    <span
+                      className={
+                        hud.drivingVehicle.fuel < 20 ? 'text-amber-400 font-bold' : 'text-zinc-400'
+                      }
+                    >
+                      FUEL{' '}
+                      <strong
+                        className={hud.drivingVehicle.fuel < 20 ? 'text-amber-300' : 'text-sky-300'}
+                      >
+                        {Math.round(hud.drivingVehicle.fuel)}%
+                      </strong>
+                    </span>
+                    <span className="text-zinc-400">
+                      HP{' '}
+                      <strong className="text-zinc-200">
+                        {Math.round(
+                          (hud.drivingVehicle.hp / Math.max(1, hud.drivingVehicle.maxHp)) * 100
+                        )}
+                        %
+                      </strong>
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Ultra-thin Chassis Integrity Bar */}
+              {/* Ultra-thin Fuel & Chassis Integrity Bars */}
+              <div className="h-[2px] bg-white/10 w-full">
+                <div
+                  className="h-full transition-all duration-100"
+                  style={{
+                    width: `${Math.max(2, Math.round(hud.drivingVehicle.fuel))}%`,
+                    backgroundColor: hud.drivingVehicle.fuel < 20 ? '#f59e0b' : '#38bdf8',
+                  }}
+                />
+              </div>
               <div className="h-[2px] bg-white/10 w-full">
                 <div
                   className="h-full transition-all duration-100"
@@ -1612,15 +1934,19 @@ export function HUD({
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <div className="flex flex-col min-w-0">
                   <span className="font-display text-lg font-bold tracking-wide text-white uppercase leading-none truncate">
-                    {weapon.shortName}
+                    {hud.weaponId === 'glock_switch' && hud.upgrades.glockSwitch
+                      ? 'G19 Switch'
+                      : hud.weaponId === 'arp' && hud.upgrades.arpBinary
+                      ? 'AR-P Binary'
+                      : weapon.shortName}
                   </span>
                   <span
                     className={`text-[10px] font-medium mt-1 ${
                       hud.reloading
                         ? 'text-amber-300'
-                        : hud.weaponId === 'arp' && hud.arpBinaryMode && !hud.holstered
+                        : hud.weaponId === 'arp' && hud.upgrades.arpBinary && hud.arpBinaryMode && !hud.holstered
                         ? 'text-red-400'
-                        : weapon.automatic
+                        : (hud.weaponId === 'glock_switch' && hud.upgrades.glockSwitch) || weapon.automatic
                         ? 'text-amber-300'
                         : 'text-zinc-400'
                     }`}
@@ -1630,13 +1956,18 @@ export function HUD({
                       : hud.holstered
                       ? 'Holstered'
                       : hud.weaponId === 'arp'
-                      ? hud.arpBinaryMode
-                        ? '5.56 · Binary [N]'
-                        : '5.56 · Semi [N]'
+                      ? hud.upgrades.arpBinary
+                        ? hud.arpBinaryMode
+                          ? '5.56 · Binary [N]'
+                          : '5.56 · Semi [N]'
+                        : '5.56 · Semi (Stock)'
+                      : hud.weaponId === 'glock_switch' && hud.upgrades.glockSwitch
+                      ? '9mm · Full Auto'
                       : WEAPON_MODE_LABEL[hud.weaponId]}
                   </span>
                   <WeaponSilhouette
                     weaponId={hud.weaponId}
+                    hasSwitch={hud.upgrades.glockSwitch}
                     className="w-16 h-6 text-zinc-200 mt-1"
                   />
                 </div>
@@ -1654,10 +1985,14 @@ export function HUD({
                       /{hud.ammoReserve}
                     </span>
                   </div>
-                  {(hud.upgrades.extendedMags ||
+                  {(hud.upgrades.glockSwitch ||
+                    hud.upgrades.arpBinary ||
+                    hud.upgrades.extendedMags ||
                     hud.upgrades.hollowPoints ||
                     hud.upgrades.tacticalGrip) && (
                     <div className="flex items-center gap-1.5 mt-1 text-[9px] font-mono-num font-bold tracking-wider uppercase">
+                      {hud.upgrades.glockSwitch && <span className="text-amber-400">SWITCH</span>}
+                      {hud.upgrades.arpBinary && <span className="text-red-400">BINARY</span>}
                       {hud.upgrades.extendedMags && <span className="text-amber-300">EXT</span>}
                       {hud.upgrades.hollowPoints && <span className="text-red-400">+P</span>}
                       {hud.upgrades.tacticalGrip && <span className="text-violet-300">GRIP</span>}
@@ -1710,7 +2045,12 @@ export function HUD({
 
       {/* FULL-CITY TERRITORY MAP MODAL */}
       {!hud.inPrison && hud.phase === 'playing' && hud.territoryMapOpen && (
-        <TerritoryMapModal hud={hud} onClose={onToggleTerritoryMap} />
+        <TerritoryMapModal
+          hud={hud}
+          onClose={onToggleTerritoryMap}
+          onSetCustomWaypoint={onSetCustomWaypoint}
+          onClearCustomWaypoint={onClearCustomWaypoint}
+        />
       )}
 
       {/* ATL SMARTPHONE OVERLAY */}
@@ -1718,6 +2058,12 @@ export function HUD({
         <BurnerPhone
           hud={hud}
           initialApp={phoneStartApp}
+          capturedPhotos={capturedPhotos}
+          onCapturePhoto={onCapturePhoto}
+          onDeletePhoto={onDeletePhoto}
+          onToggleStudioBeat={onToggleStudioBeat}
+          onSelectStudioBeat={onSelectStudioBeat}
+          onRallyFromRing={onRallyFromRing}
           onClose={onClosePhone}
           onStartHustle={onStartHustle}
           onCancelHustle={onCancelHustle}
@@ -1745,6 +2091,156 @@ export function HUD({
           onToggleFlashlight={onToggleFlashlight}
           onClose={onCloseEmoteWheel}
         />
+      )}
+
+      {/* STREET RP HUB MODAL [U] */}
+      {hud.phase === 'playing' && hud.rpHubOpen && (
+        <div className="pointer-events-auto">
+          <RpHubModal
+            hud={hud}
+            onClose={onCloseRpHub}
+            onEquipOrBuyOutfit={onEquipOrBuyOutfit}
+            onEquipOrBuyChain={onEquipOrBuyChain}
+            onEquipOrBuyHat={onEquipOrBuyHat}
+            onSetWalkStyle={onSetWalkStyle}
+            onSetStreetBio={onSetStreetBio}
+            onSetCrewOrderMode={onSetCrewOrderMode}
+            onUseRpItem={onUseRpItem}
+            onSprayGraffiti={onSprayGraffiti}
+            onOpenCeeLoDice={onOpenCeeLoDice}
+            onLaunderDirtyCash={onLaunderDirtyCash}
+          />
+        </div>
+      )}
+
+      {/* ATLANTA CEE-LO 4-5-6 DICE MODAL [J] */}
+      {hud.phase === 'playing' && hud.diceGame.open && (
+        <div className="pointer-events-auto">
+          <CeeLoDiceModal
+            dice={hud.diceGame}
+            cash={hud.cash}
+            onSetStake={onSetCeeLoStake}
+            onRoll={onRollCeeLoDice}
+            onClose={onCloseCeeLoDice}
+          />
+        </div>
+      )}
+
+      {/* MECHANICSVILLE AUTO CUSTOMS & ZONE 6 SUDS CAR WASH MODAL */}
+      {hud.phase === 'playing' && hud.autoCustoms?.open && (
+        <div className="pointer-events-auto">
+          <AutoCustomsModal
+            customs={hud.autoCustoms}
+            cash={hud.cash}
+            dirtyCash={hud.dirtyCash}
+            onApplyPaint={onApplyAutoPaint}
+            onApplyUnderglow={onApplyAutoUnderglow}
+            onUpgradeArmor={onUpgradeAutoArmor}
+            onUpgradeTurbo={onUpgradeAutoTurbo}
+            onRepairAndSwapPlates={onRepairAndSwapPlates}
+            onRefuel={onRefuelActiveVehicle}
+            onLaunderDirtyCash={onLaunderDirtyCash}
+            onClose={onCloseAutoCustoms}
+          />
+        </div>
+      )}
+
+      {/* ROLEPLAY CHAT & /ME ACTION BAR [Y] */}
+      {hud.phase === 'playing' && hud.rpChatOpen && (
+        <div className="pointer-events-auto fixed bottom-6 left-5 z-40 w-[26rem] max-w-[calc(100vw-2.5rem)] bg-[#0a0e17]/95 border border-white/18 rounded-xl shadow-2xl p-3 space-y-2.5 text-zinc-100">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'say', label: 'Say' },
+                  { id: 'me', label: '/me' },
+                  { id: 'do', label: '/do' },
+                  { id: 'shout', label: 'Shout' },
+                ] as { id: RpChatMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setRpChatMode(m.id)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                    rpChatMode === m.id
+                      ? 'bg-white text-zinc-950'
+                      : 'bg-white/5 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onCloseRpChat}
+              className="text-[10px] font-mono-num uppercase text-zinc-400 hover:text-white px-2 py-0.5 border border-white/10 rounded cursor-pointer"
+            >
+              Esc
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1">
+            {RP_QUICK_ACTIONS.map((qa) => (
+              <button
+                key={qa.label}
+                type="button"
+                onClick={() => {
+                  onSubmitRpChat(qa.mode, qa.text);
+                  setRpChatText('');
+                }}
+                className="px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[10px] font-semibold text-zinc-300 hover:text-white truncate cursor-pointer transition-colors"
+                title={qa.text}
+              >
+                {qa.label}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!rpChatText.trim()) {
+                onCloseRpChat();
+                return;
+              }
+              onSubmitRpChat(rpChatMode, rpChatText);
+              setRpChatText('');
+            }}
+            className="flex gap-1.5"
+          >
+            <input
+              ref={rpChatInputRef}
+              type="text"
+              maxLength={120}
+              value={rpChatText}
+              onChange={(e) => setRpChatText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onCloseRpChat();
+                }
+              }}
+              placeholder={
+                rpChatMode === 'me'
+                  ? 'Describe an action (e.g. leans on the Charger)...'
+                  : rpChatMode === 'do'
+                  ? 'Describe the scene around you...'
+                  : rpChatMode === 'shout'
+                  ? 'Shout across the block...'
+                  : 'Speak in-character on the block...'
+              }
+              className="flex-1 bg-[#060910] border border-white/15 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/40"
+            />
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs uppercase tracking-wider cursor-pointer whitespace-nowrap"
+            >
+              Send
+            </button>
+          </form>
+        </div>
       )}
 
       {/* CINEMATIC AAA DOWNED / KNOCKED OUT OVERLAY (Live Slow-Mo Orbital Camera Behind) */}
@@ -1807,6 +2303,13 @@ export function HUD({
                       {hud.bestBodiesInLife}
                     </strong>
                   </span>
+                </div>
+                <div className="text-xs font-semibold text-zinc-300">
+                  <span className="text-rose-400">Guns Lost</span> ·{' '}
+                  <span className="text-emerald-400 font-mono-num">
+                    Cash Kept (${hud.cash.toLocaleString()})
+                  </span>{' '}
+                  · Re-up on Black Market [P]
                 </div>
                 <div className="text-sm text-zinc-200 mt-0.5">
                   Respawning on <strong className="text-white">{playerGang.blockName}</strong> in{' '}

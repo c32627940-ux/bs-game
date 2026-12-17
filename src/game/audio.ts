@@ -62,6 +62,17 @@ export class SoundEngine {
   private radioStep = 0;
   private radioStationIdx = 0;
 
+  // Spatialized Grape St. Recording Studio 142 BPM Trap Beat & Living City Ambience
+  private studioBeatAcc = 0;
+  private studioBeatStep = 0;
+  private cityLifeTimer = 14.0;
+
+  // Interactive Burner Phone Snippets Beat Player (3 Atlanta Studio Tracks)
+  private phoneBeatTimer: number | null = null;
+  private phoneBeatStep = 0;
+  private phoneBeatTrack = 0;
+  private phoneBeatPlaying = false;
+
   public unlock(): void {
     if (!this.ctx) {
       const AudioCtx =
@@ -2039,9 +2050,385 @@ export class SoundEngine {
     }
   }
 
+  /**
+   * Drives spatialized 142 BPM studio trap beat inside/near Grape St. Recording Studio
+   * plus subtle occasional distant Atlanta street sounds (distant sirens, hood dogs, passing bass).
+   */
+  public updateLivingWorldAmbience(dt: number, studioProximity: number, inPrison: boolean): void {
+    if (!this.ctx || !this.sfxBus || this.muted || this.ctx.state !== 'running') return;
+
+    // 1) Spatialized Grape Street Studio 142 BPM Beat (muffled through walls, crisp inside!)
+    if (!inPrison && studioProximity > 0.04 && this.radioStationIdx === 0) {
+      const stepDur = 60 / 142 / 4; // 16th note at 142 BPM
+      this.studioBeatAcc += dt;
+      if (this.studioBeatAcc >= stepDur) {
+        this.studioBeatAcc %= stepDur;
+        this.playStudioBeatStep(this.studioBeatStep, studioProximity);
+        this.studioBeatStep = (this.studioBeatStep + 1) % 32;
+      }
+    }
+
+    // 2) Subtle organic Atlanta neighborhood life every 16..30s when outdoors
+    if (!inPrison && studioProximity < 0.45) {
+      this.cityLifeTimer -= dt;
+      if (this.cityLifeTimer <= 0) {
+        this.cityLifeTimer = 17 + Math.random() * 16;
+        const roll = Math.random();
+        if (roll < 0.38) {
+          this.playDistantCitySiren();
+        } else if (roll < 0.72) {
+          this.playDistantDogBark();
+        } else {
+          this.playDistantPassingBass();
+        }
+      }
+    }
+  }
+
+  private playStudioBeatStep(step: number, prox: number): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.min(1, prox * prox) * 0.28;
+    const cutoff = 240 + prox * 3800; // muffled sub outside, clear studio monitors inside!
+
+    // Heavy ATL 808 Sub Bass Pattern
+    const bassNotes: Record<number, number> = {
+      0: 46.25,  // F#1
+      6: 46.25,
+      10: 55.0,  // A1
+      16: 46.25,
+      22: 41.2,  // E1
+      26: 49.0,  // G1
+    };
+    if (bassNotes[step] !== undefined) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bassNotes[step] * 1.35, now);
+      osc.frequency.exponentialRampToValueAtTime(bassNotes[step], now + 0.045);
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.min(480, cutoff);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol * 0.85, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    }
+
+    // Crisp Trap Clap/Snare on beats 2 & 4 (steps 4, 12, 20, 28)
+    if (step % 8 === 4 && this.noiseBuffer && prox > 0.2) {
+      const sn = this.ctx.createBufferSource();
+      sn.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = Math.min(1850, cutoff);
+      bp.Q.value = 1.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol * 0.42, now + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+      sn.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      sn.start(now, Math.random() * 0.4, 0.12);
+    }
+
+    // Rapid Atlanta Trap Hi-Hats (audible closer to & inside the studio!)
+    if ((step % 2 === 0 || step === 15 || step === 29 || step === 31) && this.noiseBuffer && prox > 0.32) {
+      const hh = this.ctx.createBufferSource();
+      hh.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 6200;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol * 0.16, now + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+      hh.connect(hp);
+      hp.connect(g);
+      g.connect(this.sfxBus);
+      hh.start(now, Math.random() * 0.6, 0.042);
+    }
+
+    // Dark atmospheric trap bell synth pad on bars 1 & 3
+    if ((step === 0 || step === 16) && prox > 0.28) {
+      const freq = step === 0 ? 369.99 : 329.63; // F#4 -> E4
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      lp.type = 'lowpass';
+      lp.frequency.value = cutoff;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol * 0.18, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.55);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    }
+  }
+
+  private playDistantCitySiren(): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.linearRampToValueAtTime(790, now + 1.15);
+    osc.frequency.linearRampToValueAtTime(500, now + 2.4);
+    lp.type = 'lowpass';
+    lp.frequency.value = 920;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.016, now + 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 2.45);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 2.5);
+  }
+
+  private playDistantDogBark(): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    for (let b = 0; b < 2; b++) {
+      const t = now + b * 0.28;
+      const osc = this.ctx.createOscillator();
+      const bp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(290 + b * 22, t);
+      osc.frequency.exponentialRampToValueAtTime(165, t + 0.13);
+      bp.type = 'bandpass';
+      bp.frequency.value = 540;
+      bp.Q.value = 2.2;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.022, t + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + 0.14);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    }
+  }
+
+  private playDistantPassingBass(): void {
+    if (!this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    for (let b = 0; b < 4; b++) {
+      const t = now + b * 0.36;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(b % 2 === 0 ? 52 : 44, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.032, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + 0.24);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    }
+  }
+
+  public playCameraShutter(): void {
+    this.unlock();
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
+    const now = this.ctx.currentTime;
+    // Two-stage crisp mechanical iOS camera shutter click
+    for (const [offset, freq, dur, amp] of [
+      [0, 2600, 0.022, 0.14],
+      [0.042, 1850, 0.028, 0.11],
+    ] as [number, number, number, number][]) {
+      if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = freq;
+        bp.Q.value = 3.2;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(amp, now + offset + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + offset + dur);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.sfxBus);
+        src.start(now + offset, Math.random() * 0.3, dur + 0.01);
+      }
+    }
+  }
+
+  public isStudioBeatPlaying(): boolean {
+    return this.phoneBeatPlaying;
+  }
+
+  public getStudioBeatTrack(): number {
+    return this.phoneBeatTrack;
+  }
+
+  public toggleStudioBeat(): boolean {
+    if (this.phoneBeatPlaying) {
+      this.stopStudioBeat();
+      return false;
+    }
+    this.startStudioBeat(this.phoneBeatTrack);
+    return true;
+  }
+
+  public selectStudioBeat(trackIdx: number): void {
+    const safeIdx = ((trackIdx % 3) + 3) % 3;
+    this.phoneBeatTrack = safeIdx;
+    if (this.phoneBeatPlaying) {
+      this.startStudioBeat(safeIdx);
+    }
+  }
+
+  public startStudioBeat(trackIdx = this.phoneBeatTrack): void {
+    this.unlock();
+    this.stopStudioBeat();
+    if (!this.ctx) return;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
+    this.phoneBeatTrack = ((trackIdx % 3) + 3) % 3;
+    this.phoneBeatStep = 0;
+    this.phoneBeatPlaying = true;
+    const bpms = [142, 136, 128];
+    const stepMs = Math.round((60000 / bpms[this.phoneBeatTrack]) / 4);
+    this.triggerPhoneBeatStep();
+    this.phoneBeatTimer = window.setInterval(() => {
+      if (!this.phoneBeatPlaying) return;
+      this.triggerPhoneBeatStep();
+    }, stepMs);
+  }
+
+  public stopStudioBeat(): void {
+    this.phoneBeatPlaying = false;
+    if (this.phoneBeatTimer !== null) {
+      window.clearInterval(this.phoneBeatTimer);
+      this.phoneBeatTimer = null;
+    }
+  }
+
+  private triggerPhoneBeatStep(): void {
+    if (this.muted || !this.ctx || !this.sfxBus || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const step = this.phoneBeatStep % 32;
+    this.phoneBeatStep++;
+    const trk = this.phoneBeatTrack;
+
+    // 1. Punchy 808 Sub Bass Pattern (unique per track)
+    const kickSteps =
+      trk === 0
+        ? [0, 6, 10, 16, 22, 26]
+        : trk === 1
+        ? [0, 3, 10, 16, 19, 24, 29]
+        : [0, 8, 14, 16, 24, 30];
+    if (kickSteps.includes(step)) {
+      const subNotes =
+        trk === 0
+          ? [46.25, 46.25, 51.91, 41.2]
+          : trk === 1
+          ? [43.65, 49.0, 41.2, 38.89]
+          : [55.0, 49.0, 43.65, 41.2];
+      const baseFreq = subNotes[Math.floor(step / 8) % subNotes.length];
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * 2.1, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.055);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    }
+
+    // 2. Crisp Trap Snare / Clap
+    const snareSteps = trk === 1 ? [6, 14, 22, 30] : [4, 12, 20, 28];
+    if (snareSteps.includes(step) && this.noiseBuffer) {
+      const sn = this.ctx.createBufferSource();
+      sn.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = trk === 1 ? 1850 : 1480;
+      bp.Q.value = 1.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.11, now + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+      sn.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      sn.start(now, Math.random() * 0.4, 0.12);
+    }
+
+    // 3. Atlanta Rolling Hi-Hats
+    if (
+      this.noiseBuffer &&
+      (step % 2 === 0 || step === 15 || step === 29 || step === 31 || (trk === 1 && step % 3 === 0))
+    ) {
+      const hh = this.ctx.createBufferSource();
+      hh.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 6800;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.042, now + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0006, now + 0.032);
+      hh.connect(hp);
+      hp.connect(g);
+      g.connect(this.sfxBus);
+      hh.start(now, Math.random() * 0.5, 0.038);
+    }
+
+    // 4. Dark Atmospheric Studio Synth Bell / Keys Melody
+    const melodyMap: Record<number, Record<number, number>> = {
+      0: { 0: 369.99, 6: 440.0, 12: 329.63, 16: 369.99, 24: 293.66 },
+      1: { 0: 329.63, 4: 349.23, 10: 293.66, 16: 329.63, 22: 261.63 },
+      2: { 0: 440.0, 8: 392.0, 16: 349.23, 24: 329.63, 28: 392.0 },
+    };
+    const note = melodyMap[trk][step];
+    if (note) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = trk === 2 ? 'triangle' : 'sine';
+      osc.frequency.value = note;
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.068, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0006, now + 0.48);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+  }
+
   public dispose(): void {
     this.stopVehicleEngine();
     this.stopCarRadio();
+    this.stopStudioBeat();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

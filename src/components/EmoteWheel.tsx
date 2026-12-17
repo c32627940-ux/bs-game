@@ -28,37 +28,61 @@ export function EmoteWheel({
       id: 'gang_sign',
       keyNum: '1',
       label: `Throw Up ${signInfo.name}`,
-      desc: `${signInfo.description} · homies throw it back`,
+      desc: `${signInfo.shortLabel} · homies throw back`,
+    },
+    {
+      id: 'sit',
+      keyNum: '2',
+      label: 'Sit Down',
+      desc: 'Take a seat on nearby bench/couch or curb',
+    },
+    {
+      id: 'smoke',
+      keyNum: '3',
+      label: 'Smoke Blunt',
+      desc: 'Light a Backwood · puff & exhale smoke',
+    },
+    {
+      id: 'drink',
+      keyNum: '4',
+      label: 'Sip Double-Cup',
+      desc: 'Sip purple lean · restores thirst & stamina',
+    },
+    {
+      id: 'lay',
+      keyNum: '5',
+      label: 'Lay Down',
+      desc: 'Kick back flat on the block & chill',
     },
     {
       id: 'hands_up',
-      keyNum: '2',
+      keyNum: '6',
       label: 'Hands Up / Surrender',
-      desc: 'Raise open palms · cooperate with APD for -15s sentence',
+      desc: 'Raise open palms · -15s APD sentence cut',
     },
     {
       id: 'flex_cash',
-      keyNum: '3',
+      keyNum: '7',
       label: 'Flex Cash & Watch',
-      desc: 'Fan a 3D stack of $100 bills & flash the gold watch',
+      desc: 'Fan $100 bills & flash the gold watch',
     },
     {
       id: 'chill',
-      keyNum: '4',
-      label: 'Chill on the Block',
-      desc: 'Cross arms & nod · faster stamina recovery & heat cooldown',
+      keyNum: '8',
+      label: 'Chill Cross-Arms',
+      desc: 'Posted stance · faster stamina & heat drop',
     },
     {
       id: 'pushups',
-      keyNum: '5',
+      keyNum: '9',
       label: 'Push-Ups Workout',
-      desc: 'Full floor reps · 60s toughness buff & -8s prison sentence',
+      desc: 'Floor reps · 60s buff & -8s jail time',
     },
   ];
 
   return (
     <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#05070c]/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md hud-glass-strong hud-cut overflow-hidden flex flex-col animate-ui-pop">
+      <div className="w-full max-w-xl hud-glass-strong hud-cut overflow-hidden flex flex-col animate-ui-pop">
         <div
           className="h-[3px] w-full"
           style={{
@@ -72,7 +96,7 @@ export function EmoteWheel({
                 Emotes &amp; Gear
               </h3>
               <p className="text-xs text-zinc-400 mt-1">
-                {playerGang.name} · Press 1–5 or click · Move to cancel
+                {playerGang.name} · Press 1–9 or click · Move to cancel
               </p>
             </div>
             <button
@@ -85,7 +109,7 @@ export function EmoteWheel({
             </button>
           </div>
 
-          <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {emoteList.map((item) => {
               const active = hud.activeEmote === item.id;
               return (
@@ -93,13 +117,13 @@ export function EmoteWheel({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectEmote(item.id)}
-                  className={`flex items-center justify-between px-3.5 py-2.5 border text-left cursor-pointer transition-all ${
+                  className={`flex items-center justify-between px-3 py-2.5 border text-left cursor-pointer transition-all ${
                     active
                       ? 'bg-white/[0.11] border-amber-400/60'
                       : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 hover:border-white/25'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       className="ui-keycap shrink-0"
                       style={{
@@ -111,11 +135,13 @@ export function EmoteWheel({
                     </span>
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-white truncate">{item.label}</div>
-                      <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{item.desc}</div>
+                      <div className="text-[11px] text-zinc-400 leading-snug mt-0.5 truncate">
+                        {item.desc}
+                      </div>
                     </div>
                   </div>
                   {active && (
-                    <span className="text-xs font-semibold text-amber-300 shrink-0 pl-2">
+                    <span className="text-[11px] font-semibold text-amber-300 shrink-0 pl-2">
                       Active
                     </span>
                   )}

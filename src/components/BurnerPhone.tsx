@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ARP_BINARY_MOD_STATS,
   BLACK_MARKET_GEAR,
   BLACK_MARKET_WEAPONS,
   BlackMarketGearId,
+  CapturedPhoto,
   GANGS,
   getFactionAccent,
   getFactionColorHex,
+  GLOCK_SWITCH_MOD_STATS,
   HudSnapshot,
   HustleType,
   SHOP_TYPE_META,
@@ -13,6 +16,54 @@ import {
   WeaponId,
   WeatherMode,
 } from '../game/types';
+
+const STUDIO_BEAT_TRACKS: {
+  id: number;
+  title: string;
+  producer: string;
+  bpm: number;
+  keySig: string;
+  accent: string;
+}[] = [
+  {
+    id: 0,
+    title: 'Bankhead 4PF 808 (Studio Master)',
+    producer: 'Prod. Bankhead Loc · Westside',
+    bpm: 142,
+    keySig: 'F#m',
+    accent: '#3b82f6',
+  },
+  {
+    id: 1,
+    title: 'Bouldercrest 4L Drill (Raw Bounce)',
+    producer: 'Prod. Eastside Tre · Zone 6',
+    bpm: 136,
+    keySig: 'Cm',
+    accent: '#ef4444',
+  },
+  {
+    id: 2,
+    title: 'Zone 3 Midnight Slime',
+    producer: 'Prod. Slimeball · Edgewood',
+    bpm: 128,
+    keySig: 'Am',
+    accent: '#22c55e',
+  },
+];
+
+const RING_SECTORS: {
+  id: string;
+  label: string;
+  zoneTag: string;
+  offsetX: number;
+  offsetZ: number;
+  range: number;
+}[] = [
+  { id: 'cam_driveway', label: 'Driveway & Hoop Cam 01', zoneTag: 'FRONT PERIMETER', offsetX: 0, offsetZ: 12, range: 65 },
+  { id: 'cam_hallway', label: 'Entry Hallway Cam 02', zoneTag: 'MAIN CORRIDOR', offsetX: 0, offsetZ: 0, range: 45 },
+  { id: 'cam_stash', label: 'Armory Stash Cam 03', zoneTag: 'VAULT SECTOR', offsetX: 10, offsetZ: -10, range: 52 },
+  { id: 'cam_alley', label: 'Rear Alley Cam 04', zoneTag: 'BACK ENTRY', offsetX: -12, offsetZ: -14, range: 78 },
+];
 
 export type PhoneServiceId = 'backup' | 'lawyer' | 'plug' | 'commissary';
 
@@ -25,6 +76,10 @@ export type PhoneAppId =
   | 'police'
   | 'news'
   | 'crew'
+  | 'snippets'
+  | 'camera'
+  | 'photos'
+  | 'ring'
   | 'settings'
   | 'calls'
   | 'messages';
@@ -32,6 +87,12 @@ export type PhoneAppId =
 interface BurnerPhoneProps {
   hud: HudSnapshot;
   initialApp?: PhoneAppId;
+  capturedPhotos: CapturedPhoto[];
+  onCapturePhoto: () => Promise<void>;
+  onDeletePhoto: (id: string) => void;
+  onToggleStudioBeat: () => void;
+  onSelectStudioBeat: (idx: number) => void;
+  onRallyFromRing: () => void;
   onClose: () => void;
   onStartHustle: (type: HustleType) => void;
   onCancelHustle: () => void;
@@ -95,15 +156,30 @@ function formatRelativeNewsTime(createdAt: number, fallbackTime: string): string
   return fallbackTime;
 }
 
-function MiniWeaponSvg({ wid }: { wid: WeaponId }) {
+function MiniWeaponSvg({
+  wid,
+  hasSwitch = false,
+  hasExtMag = false,
+}: {
+  wid: WeaponId;
+  hasSwitch?: boolean;
+  hasExtMag?: boolean;
+}) {
   if (wid === 'glock_switch') {
     return (
       <svg viewBox="0 0 96 42" className="w-12 h-5 text-zinc-200" fill="currentColor" aria-hidden="true">
         <path d="M22 8h54v8H22z" />
-        <rect x="17" y="7" width="6" height="8" rx="1" fill="#f59e0b" />
+        {hasSwitch && (
+          <>
+            <rect x="18.5" y="9" width="3.8" height="6" rx="0.7" fill="#52525b" />
+            <circle cx="19" cy="12" r="1.15" fill="#e4e4e7" />
+          </>
+        )}
         <path d="M24 16h48v4H46l-3 5H33l-1-5h-8z" opacity="0.88" />
         <path d="M24 20h11l-4 14H20z" />
-        <path d="M21 34h9l-2 7h-9z" opacity="0.78" />
+        <rect x="23" y="23.5" width="9.5" height="2" rx="0.6" fill="#c29a63" opacity="0.85" />
+        <rect x="22" y="27.5" width="9.5" height="2" rx="0.6" fill="#c29a63" opacity="0.85" />
+        {hasExtMag && <path d="M21 34h9l-2 7h-9z" opacity="0.82" />}
       </svg>
     );
   }
@@ -268,6 +344,59 @@ function AppIcon({
         </svg>
       );
       break;
+    case 'snippets':
+      bgStyle = 'bg-gradient-to-b from-[#9333ea] to-[#3b0764] border border-purple-300/25';
+      glyph = (
+        <svg viewBox="0 0 32 32" className="w-8 h-8" fill="none" aria-hidden="true">
+          <path
+            d="M12.5 22.5V10.5l12-2.5v11.5"
+            stroke="#f5f3ff"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="9.8" cy="22.8" r="2.8" fill="#f5f3ff" />
+          <circle cx="21.8" cy="19.8" r="2.8" fill="#f5f3ff" />
+        </svg>
+      );
+      break;
+    case 'camera':
+      bgStyle = 'bg-gradient-to-b from-[#6b7280] to-[#27272a] border border-white/25';
+      glyph = (
+        <svg viewBox="0 0 32 32" className="w-8 h-8" fill="none" aria-hidden="true">
+          <path
+            d="M7 11.5h3.2l1.8-2.5h8l1.8 2.5H25a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9.5a2 2 0 0 1 2-2z"
+            fill="#18181b"
+            stroke="#e4e4e7"
+            strokeWidth="1.6"
+          />
+          <circle cx="16" cy="18" r="4.2" fill="#3f3f46" stroke="#f4f4f5" strokeWidth="1.7" />
+          <circle cx="22.5" cy="14" r="1.1" fill="#fbbf24" />
+        </svg>
+      );
+      break;
+    case 'photos':
+      bgStyle = 'bg-gradient-to-b from-[#f8fafc] to-[#dbeafe] border border-white/40';
+      glyph = (
+        <svg viewBox="0 0 32 32" className="w-8 h-8" aria-hidden="true">
+          <ellipse cx="16" cy="9.5" rx="3.2" ry="5.5" fill="#f97316" opacity="0.88" />
+          <ellipse cx="22.5" cy="16" rx="5.5" ry="3.2" fill="#eab308" opacity="0.88" />
+          <ellipse cx="16" cy="22.5" rx="3.2" ry="5.5" fill="#22c55e" opacity="0.88" />
+          <ellipse cx="9.5" cy="16" rx="5.5" ry="3.2" fill="#3b82f6" opacity="0.88" />
+          <circle cx="16" cy="16" r="3" fill="#ffffff" />
+        </svg>
+      );
+      break;
+    case 'ring':
+      bgStyle = 'bg-gradient-to-b from-[#2563eb] to-[#1e3a8a] border border-sky-300/30';
+      glyph = (
+        <svg viewBox="0 0 32 32" className="w-8 h-8" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="9.5" stroke="#93c5fd" strokeWidth="2.4" />
+          <circle cx="16" cy="16" r="4.8" fill="#0f172a" stroke="#ffffff" strokeWidth="1.8" />
+          <circle cx="17.3" cy="14.7" r="1.2" fill="#38bdf8" />
+        </svg>
+      );
+      break;
     case 'messages':
       bgStyle = 'bg-gradient-to-b from-[#53e36c] to-[#23b545] border border-emerald-200/30';
       glyph = (
@@ -298,6 +427,12 @@ function AppIcon({
 export function BurnerPhone({
   hud,
   initialApp = 'home',
+  capturedPhotos,
+  onCapturePhoto,
+  onDeletePhoto,
+  onToggleStudioBeat,
+  onSelectStudioBeat,
+  onRallyFromRing,
   onClose,
   onStartHustle,
   onCancelHustle,
@@ -315,9 +450,13 @@ export function BurnerPhone({
   onToggleFlashlight,
 }: BurnerPhoneProps) {
   const [app, setApp] = useState<PhoneAppId>(initialApp);
-  const [bmTab, setBmTab] = useState<'weapons' | 'gear'>('weapons');
+  const [bmTab, setBmTab] = useState<'weapons' | 'mods' | 'gear'>('weapons');
   const [aliasDraft, setAliasDraft] = useState<string>(hud.streetAlias);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
+  const [lightboxSnap, setLightboxSnap] = useState<CapturedPhoto | null>(null);
+  const [cameraFlash, setCameraFlash] = useState<boolean>(false);
+  const [capturing, setCapturing] = useState<boolean>(false);
+  const [activeRingCam, setActiveRingCam] = useState<number>(0);
 
   useEffect(() => {
     setApp(initialApp);
@@ -369,6 +508,16 @@ export function BurnerPhone({
   };
 
   const getGearStatus = (id: BlackMarketGearId): string | null => {
+    if (id === 'glock_switch_mod') {
+      if (!hud.ownedWeapons.includes('glock_switch')) return 'Need G19';
+      if (hud.upgrades.glockSwitch) return 'Installed';
+      return null;
+    }
+    if (id === 'arp_binary_mod') {
+      if (!hud.ownedWeapons.includes('arp')) return 'Need AR-P';
+      if (hud.upgrades.arpBinary) return 'Installed';
+      return null;
+    }
     if (id === 'ammo' && hud.ownedWeapons.length === 0) return 'No Gun';
     if (id === 'armor' && hud.armor >= hud.maxArmor) return 'Full';
     if (id === 'ski_mask' && hud.hasSkiMask) return 'Owned';
@@ -386,9 +535,25 @@ export function BurnerPhone({
     police: 'APD Police',
     news: 'ATL News',
     crew: 'Crew GPS',
+    snippets: 'Snippets Studio',
+    camera: 'Camera',
+    photos: 'Photos',
+    ring: 'Ring Turf Cam',
     settings: 'Settings',
     calls: 'Contacts',
     messages: 'Messages',
+  };
+
+  const handleSnapPhoto = async () => {
+    if (capturing) return;
+    setCapturing(true);
+    setCameraFlash(true);
+    window.setTimeout(() => setCameraFlash(false), 180);
+    try {
+      await onCapturePhoto();
+    } finally {
+      setCapturing(false);
+    }
   };
 
   return (
@@ -525,28 +690,49 @@ export function BurnerPhone({
                 </button>
               )}
 
-              {/* 4x2 Functional App Grid (ZERO fake/useless apps!) */}
-              <div className="grid grid-cols-4 gap-x-2 gap-y-4 mt-5">
+              {/* 4x3 Functional iOS App Grid matching image_38a34d90.png (100% real working apps!) */}
+              <div className="grid grid-cols-4 gap-x-2 gap-y-3 mt-3.5">
                 {(
                   [
                     { id: 'payup', label: 'PayUp' },
-                    { id: 'blackmarket', label: 'Black Market', alertDot: !hud.inPrison && hud.ownedWeapons.length === 0 },
-                    { id: 'hustles', label: 'Hustles', alertDot: Boolean(hud.activeHustle) },
-                    { id: 'maps', label: 'ATL Maps' },
+                    { id: 'snippets', label: 'Snippets', alertDot: hud.studioBeatPlaying },
+                    { id: 'maps', label: 'ATL Maps', alertDot: Boolean(hud.minimap.customWaypoint) },
+                    { id: 'crew', label: 'ShareGPS' },
+                    {
+                      id: 'blackmarket',
+                      label: 'Black Market',
+                      alertDot: !hud.inPrison && hud.ownedWeapons.length === 0,
+                    },
+                    { id: 'news', label: 'Siren' },
                     { id: 'police', label: 'Police', alertDot: hud.wantedLevel > 0 || hud.inPrison },
-                    { id: 'news', label: 'ATL News' },
-                    { id: 'crew', label: 'Crew GPS' },
+                    { id: 'hustles', label: 'Hustles', alertDot: Boolean(hud.activeHustle) },
+                    { id: 'camera', label: 'Camera' },
+                    { id: 'photos', label: 'Photos', badgeCount: capturedPhotos.length },
+                    {
+                      id: 'ring',
+                      label: 'Ring',
+                      alertDot: hud.ringSecurity.nearbyRivals > 0,
+                    },
                     { id: 'settings', label: 'Settings' },
-                  ] as { id: Exclude<PhoneAppId, 'home'>; label: string; alertDot?: boolean }[]
+                  ] as {
+                    id: Exclude<PhoneAppId, 'home'>;
+                    label: string;
+                    alertDot?: boolean;
+                    badgeCount?: number;
+                  }[]
                 ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setApp(item.id)}
-                    className="group flex flex-col items-center gap-1.5 cursor-pointer focus:outline-none"
+                    className="group flex flex-col items-center gap-1 cursor-pointer focus:outline-none"
                   >
-                    <AppIcon app={item.id} alertDot={item.alertDot} />
-                    <span className="text-[10.5px] font-medium text-zinc-200 tracking-tight truncate max-w-[74px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                    <AppIcon
+                      app={item.id}
+                      alertDot={item.alertDot}
+                      badgeCount={item.badgeCount ?? 0}
+                    />
+                    <span className="text-[10px] font-medium text-zinc-200 tracking-tight truncate max-w-[74px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
                       {item.label}
                     </span>
                   </button>
@@ -651,8 +837,8 @@ export function BurnerPhone({
                     </div>
                   ) : (
                     <>
-                      {/* Segmented Filter */}
-                      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                      {/* Segmented Filter: Guns | Mods | Gear */}
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
                         <button
                           type="button"
                           onClick={() => setBmTab('weapons')}
@@ -666,6 +852,17 @@ export function BurnerPhone({
                         </button>
                         <button
                           type="button"
+                          onClick={() => setBmTab('mods')}
+                          className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                            bmTab === 'mods'
+                              ? 'bg-amber-400 text-zinc-950'
+                              : 'text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          Mods
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setBmTab('gear')}
                           className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                             bmTab === 'gear'
@@ -673,7 +870,7 @@ export function BurnerPhone({
                               : 'text-zinc-300 hover:text-white'
                           }`}
                         >
-                          Ammo &amp; Mods
+                          Gear
                         </button>
                       </div>
 
@@ -681,6 +878,36 @@ export function BurnerPhone({
                         <div className="flex flex-col gap-2">
                           {BLACK_MARKET_WEAPONS.map((offer) => {
                             const spec = WEAPONS[offer.id];
+                            const isSwitchedGlock =
+                              offer.id === 'glock_switch' && hud.upgrades.glockSwitch;
+                            const isExtGlock =
+                              offer.id === 'glock_switch' && hud.upgrades.extendedMags;
+                            const isBinaryArp =
+                              offer.id === 'arp' && hud.upgrades.arpBinary;
+                            const displayName = isSwitchedGlock
+                              ? GLOCK_SWITCH_MOD_STATS.name
+                              : isBinaryArp
+                              ? ARP_BINARY_MOD_STATS.name
+                              : spec.name;
+                            const displayMag = isExtGlock
+                              ? GLOCK_SWITCH_MOD_STATS.magSize
+                              : hud.upgrades.extendedMags
+                              ? Math.round(spec.magSize * 1.5)
+                              : spec.magSize;
+                            const displayRate = isSwitchedGlock
+                              ? GLOCK_SWITCH_MOD_STATS.fireRate
+                              : isBinaryArp
+                              ? ARP_BINARY_MOD_STATS.fireRate
+                              : spec.fireRate;
+                            const displayTagline = isSwitchedGlock
+                              ? isExtGlock
+                                ? 'Modded full-auto 9mm switch · 33rd stick mag'
+                                : 'Modded full-auto 9mm switch · 17rd stock mag'
+                              : isExtGlock
+                              ? 'Semi-auto 9mm · 33rd extended stick mag'
+                              : isBinaryArp
+                              ? 'Modded 5.56 AR pistol · pull + release binary trigger [N]'
+                              : offer.tagline;
                             const owned = hud.ownedWeapons.includes(offer.id);
                             const equipped = owned && hud.weaponId === offer.id && !hud.holstered;
                             const canAfford = totalFunds >= offer.cost;
@@ -698,20 +925,64 @@ export function BurnerPhone({
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
                                     <div className="text-xs font-bold text-white leading-tight">
-                                      {spec.name}
+                                      {displayName}
                                     </div>
                                     <div className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
-                                      {offer.tagline}
+                                      {displayTagline}
                                     </div>
                                   </div>
-                                  <div className="shrink-0 pt-0.5">
-                                    <MiniWeaponSvg wid={offer.id} />
+                                  <div className="px-2 py-1.5 rounded-xl bg-black/50 border border-white/10 shrink-0">
+                                    <MiniWeaponSvg
+                                      wid={offer.id}
+                                      hasSwitch={isSwitchedGlock}
+                                      hasExtMag={isExtGlock}
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Crisp Tactical Spec Stat Bars */}
+                                <div className="grid grid-cols-3 gap-2 pt-0.5 text-[9.5px] font-mono-num text-zinc-400">
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>DMG</span>
+                                      <span className="text-zinc-200">{spec.damage}</span>
+                                    </div>
+                                    <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-amber-400"
+                                        style={{ width: `${Math.min(100, Math.round((spec.damage / 62) * 100))}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>MAG</span>
+                                      <span className="text-zinc-200">{displayMag}</span>
+                                    </div>
+                                    <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-sky-400"
+                                        style={{ width: `${Math.min(100, Math.round((displayMag / 35) * 100))}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>ROF</span>
+                                      <span className="text-zinc-200">{Math.round(displayRate)}/s</span>
+                                    </div>
+                                    <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-emerald-400"
+                                        style={{ width: `${Math.min(100, Math.round((displayRate / 23) * 100))}%` }}
+                                      />
+                                    </div>
                                   </div>
                                 </div>
 
                                 <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
                                   <div className="text-[10.5px] text-zinc-400 font-mono-num">
-                                    {spec.damage} DMG · {spec.magSize}rd · {offer.tier}
+                                    {spec.damage} DMG · {displayMag}rd · {offer.tier}
                                   </div>
                                   {equipped ? (
                                     <span className="text-[11px] font-bold text-emerald-400">
@@ -746,17 +1017,38 @@ export function BurnerPhone({
                         </div>
                       ) : (
                         <div className="flex flex-col gap-2">
-                          {BLACK_MARKET_GEAR.map((gear) => {
+                          {BLACK_MARKET_GEAR.filter((g) =>
+                            bmTab === 'mods' ? g.section === 'mod' : g.section === 'gear'
+                          ).map((gear) => {
                             const status = getGearStatus(gear.id);
                             const canBuy = !status && totalFunds >= gear.cost;
+                            const isSwitchOffer = gear.id === 'glock_switch_mod';
+                            const isBinaryOffer = gear.id === 'arp_binary_mod';
+                            const isWeaponModOffer = isSwitchOffer || isBinaryOffer;
                             return (
                               <div
                                 key={gear.id}
-                                className="rounded-2xl bg-[#11141c] border border-white/10 p-3 flex items-center justify-between gap-2.5"
+                                className={`rounded-2xl p-3 border flex items-center justify-between gap-2.5 ${
+                                  isSwitchOffer && !status
+                                    ? 'bg-amber-500/[0.09] border-amber-400/35'
+                                    : isBinaryOffer && !status
+                                    ? 'bg-red-500/[0.09] border-red-400/35'
+                                    : 'bg-[#11141c] border-white/10'
+                                }`}
                               >
                                 <div className="min-w-0">
-                                  <div className="text-xs font-bold text-white leading-tight">
-                                    {gear.label}
+                                  <div className="text-xs font-bold text-white leading-tight flex items-center gap-1.5">
+                                    <span>{gear.label}</span>
+                                    {isSwitchOffer && (
+                                      <span className="text-[9px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/35">
+                                        G19 Mod
+                                      </span>
+                                    )}
+                                    {isBinaryOffer && (
+                                      <span className="text-[9px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-400/20 text-red-300 border border-red-400/35">
+                                        AR-P Mod
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
                                     {gear.desc}
@@ -770,7 +1062,11 @@ export function BurnerPhone({
                                     status
                                       ? 'bg-white/[0.06] text-zinc-400 cursor-not-allowed'
                                       : canBuy
-                                      ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950 cursor-pointer'
+                                      ? isSwitchOffer
+                                        ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 cursor-pointer'
+                                        : isWeaponModOffer
+                                        ? 'bg-red-400 hover:bg-red-300 text-zinc-950 cursor-pointer'
+                                        : 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950 cursor-pointer'
                                       : 'bg-white/[0.06] text-zinc-500 cursor-not-allowed'
                                   }`}
                                 >
@@ -1527,6 +1823,466 @@ export function BurnerPhone({
                       </span>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* ---------------- SNIPPETS (GRAPE STUDIO 808 BEAT DECK) ---------------- */}
+              {app === 'snippets' && (
+                <div className="flex flex-col gap-2.5">
+                  {(() => {
+                    const track =
+                      STUDIO_BEAT_TRACKS[hud.studioBeatIndex] ?? STUDIO_BEAT_TRACKS[0];
+                    return (
+                      <div className="rounded-2xl overflow-hidden bg-[#100e18] border border-purple-400/25">
+                        <div
+                          className="p-3.5 relative"
+                          style={{
+                            background: `linear-gradient(135deg, ${track.accent}28 0%, rgba(12,14,22,0.95) 70%)`,
+                          }}
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-mono-num text-zinc-300 mb-2">
+                            <span style={{ color: track.accent }} className="font-bold">
+                              GRAPE STUDIO · MPC-808
+                            </span>
+                            <span>
+                              {track.bpm} BPM · {track.keySig}
+                            </span>
+                          </div>
+                          <div className="flex items-end justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white truncate">
+                                {track.title}
+                              </div>
+                              <div className="text-[10.5px] text-zinc-300 truncate mt-0.5">
+                                {track.producer}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={onToggleStudioBeat}
+                              className="px-3.5 py-1.5 rounded-full text-white text-[11px] font-bold cursor-pointer shrink-0 transition-colors"
+                              style={{ backgroundColor: track.accent }}
+                            >
+                              {hud.studioBeatPlaying ? 'Pause' : 'Play'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Live Studio Spectrum Equalizer */}
+                        <div className="px-3 py-3 flex items-end justify-between gap-1 h-14 bg-black/50 border-t border-white/[0.06]">
+                          {Array.from({ length: 20 }).map((_, idx) => {
+                            const barH = hud.studioBeatPlaying
+                              ? 22 + ((idx * 37 + hud.studioBeatIndex * 23) % 76)
+                              : 14 + (idx % 3) * 4;
+                            return (
+                              <div
+                                key={idx}
+                                className="flex-1 rounded-sm transition-all duration-150"
+                                style={{
+                                  height: `${barH}%`,
+                                  backgroundColor: hud.studioBeatPlaying
+                                    ? track.accent
+                                    : 'rgba(255,255,255,0.14)',
+                                  opacity: hud.studioBeatPlaying ? 0.85 : 0.45,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Studio Vault Tracklist */}
+                  <div className="flex flex-col gap-1.5">
+                    {STUDIO_BEAT_TRACKS.map((trk) => {
+                      const active = hud.studioBeatIndex === trk.id;
+                      return (
+                        <button
+                          key={trk.id}
+                          type="button"
+                          onClick={() => onSelectStudioBeat(trk.id)}
+                          className={`w-full rounded-xl p-2.5 border flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-purple-500/18 border-purple-400/45'
+                              : 'bg-[#111520] border-white/10 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <div
+                            className="w-9 h-9 rounded-lg shrink-0 border border-white/15 flex items-center justify-center font-mono-num text-[11px] font-bold text-white"
+                            style={{ backgroundColor: `${trk.accent}33` }}
+                          >
+                            0{trk.id + 1}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11.5px] font-bold text-white truncate">
+                              {trk.title}
+                            </div>
+                            <div className="text-[10px] text-zinc-400 truncate">
+                              {trk.producer} · {trk.bpm} BPM · {trk.keySig}
+                            </div>
+                          </div>
+                          <span
+                            className="text-[10px] font-bold font-mono-num shrink-0"
+                            style={{ color: active ? trk.accent : '#a1a1aa' }}
+                          >
+                            {active && hud.studioBeatPlaying ? 'LIVE' : 'PLAY'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* ---------------- LIVE 3D CAMERA APP ---------------- */}
+              {app === 'camera' && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-[#07090e] h-[270px] flex flex-col justify-between p-3">
+                    <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-20">
+                      {Array.from({ length: 9 }).map((_, idx) => (
+                        <div key={idx} className="border border-white/25" />
+                      ))}
+                    </div>
+                    {cameraFlash && (
+                      <div className="pointer-events-none absolute inset-0 bg-white/85 z-20" />
+                    )}
+                    <div className="relative z-10 flex items-center justify-between text-[10px] font-mono-num text-amber-300">
+                      <span>HDR · 4K</span>
+                      <span>{hud.inPrison ? 'FULTON JAIL' : hud.zoneName}</span>
+                    </div>
+                    <div className="relative z-10 text-center px-3">
+                      <div className="text-xs font-semibold text-white">
+                        Live 3D Lens Armed
+                      </div>
+                      <div className="text-[10.5px] text-zinc-400 mt-1">
+                        Snaps your current 3D view straight into your Camera Roll.
+                      </div>
+                    </div>
+                    <div className="relative z-10 flex items-center justify-between text-[10px] font-mono-num text-zinc-300">
+                      <span>{hud.clockText}</span>
+                      <span>{capturedPhotos.length} Snaps Saved</span>
+                    </div>
+                  </div>
+
+                  {/* Shutter Controls */}
+                  <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-[#111520] border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setApp('photos')}
+                      className="w-11 h-11 rounded-xl overflow-hidden border border-white/20 bg-[#181c28] cursor-pointer shrink-0 flex items-center justify-center"
+                      title="Open Camera Roll"
+                    >
+                      {capturedPhotos[0] ? (
+                        <img
+                          src={capturedPhotos[0].dataUrl}
+                          alt="Latest snap"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="w-5 h-5 text-zinc-400" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <rect x="3" y="5" width="18" height="14" rx="2" />
+                          <circle cx="8.5" cy="10" r="1.5" />
+                          <path d="M21 16l-5-5-6 6-2-2-5 4" />
+                        </svg>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={capturing}
+                      onClick={() => void handleSnapPhoto()}
+                      title="Capture Live 3D Screenshot"
+                      className="w-14 h-14 rounded-full border-[3px] border-white p-1 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <span className="block w-full h-full rounded-full bg-white hover:bg-zinc-200" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setApp('photos')}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      Roll ({capturedPhotos.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ---------------- CAMERA ROLL (PLAYER'S LIVE 3D SNAPS ONLY) ---------------- */}
+              {app === 'photos' && (
+                <div className="flex flex-col gap-2.5">
+                  {lightboxSnap ? (
+                    <div className="rounded-2xl overflow-hidden bg-[#0e1118] border border-white/15 flex flex-col">
+                      <img
+                        src={lightboxSnap.dataUrl}
+                        alt={lightboxSnap.caption}
+                        className="w-full max-h-[240px] object-cover bg-black"
+                      />
+                      <div className="p-3 flex flex-col gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-white">{lightboxSnap.caption}</div>
+                          <div className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
+                            {lightboxSnap.zone} · Captured at {lightboxSnap.timestamp}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxSnap(null)}
+                            className="px-3 py-1 rounded-lg bg-white/12 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            Back to Roll
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeletePhoto(lightboxSnap.id);
+                              setLightboxSnap(null);
+                            }}
+                            className="px-3 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-[11px] font-semibold text-red-300 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : capturedPhotos.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {capturedPhotos.map((snap) => (
+                        <button
+                          key={snap.id}
+                          type="button"
+                          onClick={() => setLightboxSnap(snap)}
+                          className="group relative rounded-xl overflow-hidden border border-sky-400/30 bg-black aspect-[4/3] cursor-pointer text-left"
+                        >
+                          <img
+                            src={snap.dataUrl}
+                            alt={snap.caption}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          />
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-2 py-1.5">
+                            <div className="text-[10px] font-bold text-sky-200 truncate">
+                              {snap.zone}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-[#111520] border border-white/10 p-5 text-center flex flex-col items-center gap-2">
+                      <svg viewBox="0 0 24 24" className="w-8 h-8 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M4 7h3l2-2h6l2 2h3v12H4V7z" />
+                        <circle cx="12" cy="13" r="3.5" />
+                      </svg>
+                      <div className="text-xs font-semibold text-zinc-200">
+                        Camera Roll Empty
+                      </div>
+                      <div className="text-[10.5px] text-zinc-400 leading-snug">
+                        Use the Camera app to capture live 3D photos of your crew, cars, and Atlanta streets.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setApp('camera')}
+                        className="mt-1 px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 text-[11px] font-bold cursor-pointer"
+                      >
+                        Open Camera
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ---------------- RING LIVE HQ PERIMETER RADAR & CCTV ---------------- */}
+              {app === 'ring' && (
+                <div className="flex flex-col gap-2.5">
+                  {(() => {
+                    const sector = RING_SECTORS[activeRingCam] ?? RING_SECTORS[0];
+                    const hasThreat = hud.ringSecurity.nearbyRivals > 0;
+                    const ownHq = hud.minimap.hideouts.find((h) => h.gang === hud.playerGang);
+                    const centerX = (ownHq?.x ?? hud.minimap.playerX) + sector.offsetX;
+                    const centerZ = (ownHq?.z ?? hud.minimap.playerZ) + sector.offsetZ;
+                    const span = sector.range;
+                    const toSvg = (wx: number, wz: number) => ({
+                      x: 110 + ((wx - centerX) / span) * 95,
+                      y: 80 + ((wz - centerZ) / span) * 68,
+                    });
+                    const playerPt = toSvg(hud.minimap.playerX, hud.minimap.playerZ);
+                    const visibleNpcs = hud.minimap.entities
+                      .map((n) => ({ ...n, pt: toSvg(n.x, n.z) }))
+                      .filter((n) => n.pt.x >= 8 && n.pt.x <= 212 && n.pt.y >= 8 && n.pt.y <= 152)
+                      .slice(0, 28);
+
+                    return (
+                      <>
+                        {/* Real-Time Procedural Night-Vision HQ Perimeter Radar */}
+                        <div className="relative rounded-2xl overflow-hidden border border-emerald-400/25 bg-[#060d0a]">
+                          <svg viewBox="0 0 220 160" className="w-full h-44 block">
+                            <defs>
+                              <pattern id="ringGrid" width="22" height="22" patternUnits="userSpaceOnUse">
+                                <path d="M 22 0 L 0 0 0 22" fill="none" stroke="rgba(16,185,129,0.14)" strokeWidth="0.6" />
+                              </pattern>
+                            </defs>
+                            <rect width="220" height="160" fill="url(#ringGrid)" />
+                            {/* Concentric Perimeter Sensor Rings */}
+                            <circle cx="110" cy="80" r="24" fill="none" stroke="rgba(16,185,129,0.28)" strokeWidth="0.8" />
+                            <circle cx="110" cy="80" r="50" fill="none" stroke="rgba(16,185,129,0.22)" strokeWidth="0.8" strokeDasharray="3 3" />
+                            <circle cx="110" cy="80" r="74" fill="none" stroke="rgba(16,185,129,0.16)" strokeWidth="0.8" />
+                            <line x1="110" y1="6" x2="110" y2="154" stroke="rgba(16,185,129,0.2)" strokeWidth="0.6" />
+                            <line x1="8" y1="80" x2="212" y2="80" stroke="rgba(16,185,129,0.2)" strokeWidth="0.6" />
+                            {/* HQ Safe House Footprint */}
+                            {ownHq && (() => {
+                              const hqPt = toSvg(ownHq.x, ownHq.z);
+                              return (
+                                <g>
+                                  <rect
+                                    x={hqPt.x - 13}
+                                    y={hqPt.y - 10}
+                                    width="26"
+                                    height="20"
+                                    fill="rgba(56,189,248,0.18)"
+                                    stroke="#38bdf8"
+                                    strokeWidth="1.2"
+                                  />
+                                  <text
+                                    x={hqPt.x}
+                                    y={hqPt.y + 3}
+                                    textAnchor="middle"
+                                    fill="#bae6fd"
+                                    fontSize="6.5"
+                                    fontWeight="700"
+                                  >
+                                    HQ
+                                  </text>
+                                </g>
+                              );
+                            })()}
+                            {/* Live NPC Blips (Rivals = Red, Homies = Sky, Police = Amber, Locals = Dim Green) */}
+                            {visibleNpcs.map((n, i) => {
+                              const isAlly = n.faction === hud.playerGang;
+                              const isPolice = n.faction === 'apd';
+                              const isCiv = n.faction === 'civilian';
+                              const fill = isAlly
+                                ? '#38bdf8'
+                                : isPolice
+                                ? '#facc15'
+                                : isCiv
+                                ? 'rgba(110,231,183,0.45)'
+                                : '#ef4444';
+                              return (
+                                <circle
+                                  key={i}
+                                  cx={n.pt.x}
+                                  cy={n.pt.y}
+                                  r={isCiv ? 2.1 : 3.2}
+                                  fill={fill}
+                                  stroke="rgba(0,0,0,0.8)"
+                                  strokeWidth="0.8"
+                                />
+                              );
+                            })}
+                            {/* Live Player Position Marker */}
+                            {playerPt.x >= 6 && playerPt.x <= 214 && playerPt.y >= 6 && playerPt.y <= 154 && (
+                              <circle
+                                cx={playerPt.x}
+                                cy={playerPt.y}
+                                r="4"
+                                fill="#ffffff"
+                                stroke="#0ea5e9"
+                                strokeWidth="1.5"
+                              />
+                            )}
+                          </svg>
+
+                          <div className="absolute top-2 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono-num">
+                            <span className="px-2 py-0.5 rounded bg-black/75 text-emerald-300 font-bold">
+                              {sector.zoneTag}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-black/75 text-zinc-200">
+                              {hud.clockText}
+                            </span>
+                          </div>
+                          <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-bold text-white">{sector.label}</div>
+                              <div className="text-[10px] text-zinc-300">
+                                {hud.ringSecurity.hqName}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                hasThreat
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-emerald-600/90 text-white'
+                              }`}
+                            >
+                              {hasThreat ? 'MOTION ALERT' : 'CLEAR'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Sector Switcher Strip */}
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {RING_SECTORS.map((cam, idx) => (
+                            <button
+                              key={cam.id}
+                              type="button"
+                              onClick={() => setActiveRingCam(idx)}
+                              className={`py-1.5 rounded-lg text-[10px] font-bold cursor-pointer border transition-colors ${
+                                activeRingCam === idx
+                                  ? 'bg-emerald-500 text-zinc-950 border-emerald-300'
+                                  : 'bg-[#111520] text-zinc-300 border-white/10 hover:text-white'
+                              }`}
+                            >
+                              Cam 0{idx + 1}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Live Perimeter Telemetry from Game Engine */}
+                        <div className="rounded-2xl bg-[#111520] border border-white/10 divide-y divide-white/[0.06] text-xs">
+                          <div className="px-3 py-2 flex items-center justify-between">
+                            <span className="text-zinc-400">Rivals Near HQ</span>
+                            <span
+                              className={`font-mono-num font-bold ${
+                                hasThreat ? 'text-red-400' : 'text-emerald-400'
+                              }`}
+                            >
+                              {hud.ringSecurity.nearbyRivals}
+                            </span>
+                          </div>
+                          <div className="px-3 py-2 flex items-center justify-between">
+                            <span className="text-zinc-400">Nearest Threat</span>
+                            <span className="font-mono-num text-zinc-200">
+                              {hud.ringSecurity.nearestThreatDist !== null
+                                ? `${hud.ringSecurity.nearestThreatDist}m away`
+                                : 'None in 85m'}
+                            </span>
+                          </div>
+                          <div className="px-3 py-2 flex items-center justify-between">
+                            <span className="text-zinc-400">Homies Guarding Block</span>
+                            <span className="font-mono-num font-bold text-sky-300">
+                              {hud.ringSecurity.homiesGuarding}
+                            </span>
+                          </div>
+                        </div>
+
+                        {hud.ringSecurity.activeAlert && (
+                          <div className="rounded-xl bg-red-500/15 border border-red-400/35 px-3 py-2 text-[11px] font-semibold text-red-200">
+                            {hud.ringSecurity.activeAlert}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={onRallyFromRing}
+                          className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          Alert &amp; Rally Homies to Perimeter
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>

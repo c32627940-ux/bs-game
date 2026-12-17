@@ -77,11 +77,11 @@ function createSideExtrude(
  * Chamfered Glock bullnose slide cross-section (flat lower sides, 45° beveled
  * top shoulders, rounded crown) extruded cleanly along Z.
  */
-function createGlockSlideGeo(w = 0.036, h = 0.038, d = 0.224): THREE.BufferGeometry {
-  const b = 0.0028;
+function createGlockSlideGeo(w = 0.032, h = 0.033, d = 0.228): THREE.BufferGeometry {
+  const b = 0.0022;
   const hw = (w - b * 2) * 0.5;
   const hh = (h - b * 2) * 0.5;
-  const ch = hw * 0.34;
+  const ch = hw * 0.26;
   const s = new THREE.Shape();
   s.moveTo(-hw, -hh);
   s.lineTo(hw, -hh);
@@ -106,42 +106,76 @@ function createGlockSlideGeo(w = 0.036, h = 0.038, d = 0.224): THREE.BufferGeome
 }
 
 /**
- * Contoured Glock polymer lower frame with integrated extended beavertail tang,
- * sculpted undercut trigger guard bow, and beveled dust cover rail.
+ * Compact, realistic CNC rear auto-sear switch housing (replaces Glock rear slide cover plate).
+ * Chamfered upper corners + subtle stepped base legs matching real switch proportions.
+ */
+function createGlockSwitchBlockGeo(w = 0.0225, h = 0.0235, d = 0.0125): THREE.BufferGeometry {
+  const b = 0.0012;
+  const hw = (w - b * 2) * 0.5;
+  const hh = (h - b * 2) * 0.5;
+  const ch = hw * 0.42;
+  const s = new THREE.Shape();
+  s.moveTo(-hw, -hh);
+  s.lineTo(hw, -hh);
+  s.lineTo(hw, hh - ch);
+  s.lineTo(hw - ch, hh);
+  s.lineTo(-hw + ch, hh);
+  s.lineTo(-hw, hh - ch);
+  s.closePath();
+
+  const depth = d - b * 2;
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelSegments: 2,
+    curveSegments: 3,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Contoured Glock 19 Gen 3/4 polymer lower frame with crisp squared-off trigger guard,
+ * slight front hook, high-cut beavertail tang, and sleek under-barrel accessory rail dustcover.
  */
 function createGlockFrameGeo(): THREE.BufferGeometry {
   const s = new THREE.Shape();
-  // z runs from -0.168 (muzzle dust cover) to +0.072 (beavertail tip)
-  s.moveTo(-0.165, 0.028);
-  s.lineTo(0.048, 0.028);
-  // Swept ergonomic beavertail curve
-  s.quadraticCurveTo(0.076, 0.029, 0.072, 0.017);
-  s.quadraticCurveTo(0.052, 0.012, 0.044, -0.002);
+  // z runs from -0.17 (muzzle dust cover) to +0.064 (beavertail tang)
+  s.moveTo(-0.168, 0.029);
+  s.lineTo(0.052, 0.029);
+  // Crisp Gen 3/4 beavertail curve into backstrap tang
+  s.quadraticCurveTo(0.068, 0.028, 0.064, 0.017);
+  s.quadraticCurveTo(0.048, 0.011, 0.041, -0.002);
   // Rear tang transition into grip top
-  s.lineTo(-0.014, -0.002);
-  // Trigger guard undercut arch
-  s.quadraticCurveTo(-0.018, -0.01, -0.022, -0.024);
-  s.lineTo(-0.082, -0.024);
-  s.quadraticCurveTo(-0.09, -0.023, -0.092, -0.004);
-  // Dust cover rail shelf forward to muzzle
-  s.lineTo(-0.162, -0.002);
-  s.quadraticCurveTo(-0.168, 0.002, -0.165, 0.028);
+  s.lineTo(-0.013, -0.002);
+  // Trigger guard undercut into flat squared-off Glock trigger guard bow
+  s.quadraticCurveTo(-0.017, -0.012, -0.02, -0.028);
+  s.lineTo(-0.084, -0.028);
+  // Slight forward finger-rest hook on front of Glock trigger guard
+  s.quadraticCurveTo(-0.09, -0.027, -0.089, -0.014);
+  s.quadraticCurveTo(-0.088, -0.002, -0.094, 0.002);
+  // Sleek slim dustcover rail shelf forward to muzzle
+  s.lineTo(-0.164, 0.002);
+  s.quadraticCurveTo(-0.17, 0.005, -0.168, 0.029);
 
-  // Punch clean rounded trigger guard window cutout
+  // Clean rectangular-rounded Glock trigger guard window cutout
   const hole = new THREE.Path();
-  hole.moveTo(-0.024, 0.003);
-  hole.lineTo(-0.078, 0.003);
-  hole.quadraticCurveTo(-0.082, -0.015, -0.076, -0.018);
-  hole.lineTo(-0.026, -0.018);
-  hole.quadraticCurveTo(-0.02, -0.01, -0.024, 0.003);
+  hole.moveTo(-0.022, 0.006);
+  hole.lineTo(-0.08, 0.006);
+  hole.quadraticCurveTo(-0.082, -0.018, -0.077, -0.021);
+  hole.lineTo(-0.025, -0.021);
+  hole.quadraticCurveTo(-0.02, -0.014, -0.022, 0.006);
   s.holes.push(hole);
 
-  return createSideExtrude(s, 0.032, 0.0028, 2);
+  return createSideExtrude(s, 0.0295, 0.0022, 2);
 }
 
 /**
  * Vertex-sculpted ergonomic pistol grip with anatomical oval section,
- * contoured palm swell, subtle finger grooves on front strap (-Z), and flared heel.
+ * contoured palm swell, distinct Gen 3/4 front finger grooves (-Z), and subtle heel flare.
  */
 function createErgonomicGripGeo(
   w: number,
@@ -149,36 +183,37 @@ function createErgonomicGripGeo(
   d: number,
   fingerGrooves = true
 ): THREE.BufferGeometry {
-  const geo = new THREE.CylinderGeometry(1, 1, h, 16, 12, false);
+  const geo = new THREE.CylinderGeometry(1, 1, h, 18, 16, false);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const ux = pos.getX(i);
     const uy = pos.getY(i);
     const uz = pos.getZ(i);
-    const t = (uy + h * 0.5) / h; // 0 = bottom heel, 1 = top tang
+    const t = THREE.MathUtils.clamp((uy + h * 0.5) / h, 0, 1); // 0 = bottom heel, 1 = top tang
 
-    // Super-ellipse cross section (rounded ergonomic grip instead of sharp box or plain cylinder)
+    // Super-ellipse cross section (sleek rectangular-rounded Glock polymer grip)
     const ang = Math.atan2(uz, ux);
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    const p = 2.6;
-    const superScale = 1 / Math.pow(Math.pow(Math.abs(ca), p) + Math.pow(Math.abs(sa), p), 1 / p);
+    const p = 3.1;
+    const superDenom = Math.max(1e-6, Math.pow(Math.abs(ca), p) + Math.pow(Math.abs(sa), p));
+    const superScale = 1 / Math.pow(superDenom, 1 / p);
     const r = Math.hypot(ux, uz);
 
-    // Palm swell at mid-height + slight taper near top tang + subtle flare at base
-    const swellX = 1 + Math.sin(t * Math.PI) * 0.14 + (1 - t) * 0.08;
-    const swellZ = 1 + Math.sin(t * Math.PI) * 0.1 - t * 0.06;
+    // Subtle palm swell + crisp Glock grip taper
+    const swellX = 1 + Math.sin(t * Math.PI) * 0.08 + (1 - t) * 0.04;
+    const swellZ = 1 + Math.sin(t * Math.PI) * 0.07 - t * 0.04;
 
     let nx = ux * superScale * (w * 0.5) * swellX;
     let nz = uz * superScale * (d * 0.5) * swellZ;
 
-    // Subtle arched backstrap (+Z)
-    if (uz > 0.1 && r > 0.5) {
-      nz += Math.sin(t * Math.PI) * d * 0.1;
+    // Characteristic Glock hump at lower-mid backstrap (+Z)
+    if (uz > 0.15 && r > 0.5) {
+      nz += Math.sin(Math.pow(Math.max(0, 1 - t), 0.85) * Math.PI) * d * 0.095;
     }
-    // Tactile front finger grooves (-Z)
-    if (fingerGrooves && uz < -0.25 && r > 0.5 && t > 0.12 && t < 0.88) {
-      const grooveWave = Math.sin(((t - 0.12) / 0.76) * Math.PI * 6) * 0.0022;
+    // Distinct Gen 3/4 front strap finger grooves (3 sculpted ridges on -Z)
+    if (fingerGrooves && uz < -0.25 && r > 0.5 && t > 0.1 && t < 0.86) {
+      const grooveWave = Math.sin(((t - 0.1) / 0.76) * Math.PI * 5.2) * 0.0029;
       nz += grooveWave;
     }
 
@@ -190,11 +225,11 @@ function createErgonomicGripGeo(
 
 /**
  * Wide, flat stretched #64 tan rubber band contoured as a rounded super-ellipse loop
- * matching the exact Glock 19 ergonomic grip cross-section (oriented in XZ plane around Y axis).
+ * fitted tightly to the upgraded Glock 19 ergonomic grip cross-section (in XZ plane around Y axis).
  */
 function createGlockRubberBandGeo(): THREE.BufferGeometry {
   const segs = 28;
-  const p = 2.6;
+  const p = 3.0;
   const sampleSuper = (rx: number, rz: number, a: number): [number, number] => {
     const ca = Math.cos(a);
     const sa = Math.sin(a);
@@ -205,7 +240,7 @@ function createGlockRubberBandGeo(): THREE.BufferGeometry {
   const outer = new THREE.Shape();
   for (let i = 0; i <= segs; i++) {
     const a = (i / segs) * Math.PI * 2;
-    const [x, y] = sampleSuper(0.0234, 0.0362, a);
+    const [x, y] = sampleSuper(0.0196, 0.0322, a);
     if (i === 0) outer.moveTo(x, y);
     else outer.lineTo(x, y);
   }
@@ -214,15 +249,15 @@ function createGlockRubberBandGeo(): THREE.BufferGeometry {
   const inner = new THREE.Path();
   for (let i = segs; i >= 0; i--) {
     const a = (i / segs) * Math.PI * 2;
-    const [x, y] = sampleSuper(0.0178, 0.0292, a);
+    const [x, y] = sampleSuper(0.0152, 0.0268, a);
     if (i === segs) inner.moveTo(x, y);
     else inner.lineTo(x, y);
   }
   inner.closePath();
   outer.holes.push(inner);
 
-  const bandHeight = 0.0052;
-  const bevel = 0.0012;
+  const bandHeight = 0.0046;
+  const bevel = 0.001;
   const geo = new THREE.ExtrudeGeometry(outer, {
     depth: bandHeight,
     bevelEnabled: true,
@@ -900,16 +935,16 @@ export const WEAPON_GEOS = {
   // Shared beveled utility primitives
   beveledBox: createBeveledBox,
 
-  // Glock 19 Switch sculpted parts
+  // Glock 19 Gen 3/4 sculpted parts (realistic slim proportions + compact rear switch)
   glockFrame: createGlockFrameGeo(),
-  glockSlide: createGlockSlideGeo(0.036, 0.037, 0.224),
-  glockGrip: createErgonomicGripGeo(0.034, 0.124, 0.056, true),
+  glockSlide: createGlockSlideGeo(0.032, 0.033, 0.228),
+  glockGrip: createErgonomicGripGeo(0.0295, 0.122, 0.052, true),
   glockRubberBand: createGlockRubberBandGeo(),
-  glockMagwell: createBeveledBox(0.043, 0.015, 0.066, 0.0035, 0.005),
-  glockExtMag: createBeveledBox(0.026, 0.214, 0.039, 0.003, 0.004),
-  glockMagBase: createBeveledBox(0.034, 0.023, 0.049, 0.0035, 0.005),
-  glockLightBody: createBeveledBox(0.028, 0.022, 0.058, 0.004, 0.005),
-  glockSwitchBlock: createBeveledBox(0.031, 0.032, 0.022, 0.003, 0.004),
+  glockMagwell: createBeveledBox(0.0345, 0.011, 0.057, 0.0024, 0.003),
+  glockExtMag: createBeveledBox(0.0235, 0.192, 0.0355, 0.0024, 0.0035),
+  glockMagBase: createBeveledBox(0.0305, 0.019, 0.044, 0.0028, 0.004),
+  glockLightBody: createBeveledBox(0.026, 0.02, 0.054, 0.0035, 0.004),
+  glockSwitchBlock: createGlockSwitchBlockGeo(0.0225, 0.0235, 0.0125),
   rmrHood: createOpticHoodGeo(0.033, 0.032, 0.026, 0.0042),
   rmrBase: createBeveledBox(0.032, 0.007, 0.048, 0.0018, 0.003),
 

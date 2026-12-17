@@ -129,6 +129,8 @@ export interface ProceduralTextureSet {
   graffitiGarageDoor: THREE.CanvasTexture;
   ammoCrateTex: THREE.CanvasTexture;
   pizzaBoxTex: THREE.CanvasTexture;
+  tacticalWarboardTex: THREE.CanvasTexture;
+  crownedSkullShutterTex: THREE.CanvasTexture;
   disposeAll: () => void;
 }
 
@@ -560,16 +562,16 @@ function makeBackpackCanvas(gang: GangId): HTMLCanvasElement {
 
   const cfg = GANGS[gang];
   const centerLabel: Record<GangId, string> = {
-    westend: 'GRAPE',
-    eastside: '4TH ST',
-    edgewood: 'SLIME',
-    oldnatl: 'HOOVER',
+    westend: '4PF',
+    eastside: 'ZONE 6',
+    edgewood: 'YSL',
+    oldnatl: '85S',
   };
   const patchLabel: Record<GangId, string> = {
-    westend: 'GRAPE ST. CRIPS',
-    eastside: '4TH ST. PIRUS',
-    edgewood: 'ATL SLIME',
-    oldnatl: 'HOOVER 30S',
+    westend: 'WESTSIDE 4PF',
+    eastside: 'ZONE 6 4L',
+    edgewood: 'YSL SLIME',
+    oldnatl: 'SOUTHSIDE 85S',
   };
 
   // Matte charcoal-black tactical canvas base with subtle ballistic weave
@@ -2000,10 +2002,10 @@ function makeMuralCanvas(gang: 'eastside' | 'westend' | 'edgewood' | 'oldnatl'):
   const ctx = c.getContext('2d')!;
 
   const styles = {
-    eastside: { bg: '#2c1b1a', primary: '#dc2626', bright: '#f87171', label: '4TH ST. PIRUS', sub: '4TH ST. PIRU TURF' },
-    westend: { bg: '#1e142b', primary: '#9333ea', bright: '#c084fc', label: 'GRAPE ST. CRIPS', sub: 'GRAPE ST. ROW' },
-    edgewood: { bg: '#13261a', primary: '#16a34a', bright: '#4ade80', label: 'ATL SLIME', sub: 'SLIME MIDTOWN HQ' },
-    oldnatl: { bg: '#2b180e', primary: '#f97316', bright: '#fdba74', label: 'HOOVER 30S', sub: 'SOUTHSIDE ORANGE STRIP' },
+    eastside: { bg: '#2c1b1a', primary: '#dc2626', bright: '#f87171', label: 'ZONE 6 4L', sub: 'BOULDERCREST EASTSIDE' },
+    westend: { bg: '#0f1b33', primary: '#2563eb', bright: '#60a5fa', label: 'WESTSIDE 4PF', sub: 'BANKHEAD & HOLLOWELL' },
+    edgewood: { bg: '#13261a', primary: '#16a34a', bright: '#4ade80', label: 'YSL SLIME', sub: 'ZONE 3 · EDGEWOOD HQ' },
+    oldnatl: { bg: '#241e0b', primary: '#eab308', bright: '#fde047', label: 'SOUTHSIDE 85S', sub: 'OLD NATL · COLLEGE PARK' },
   }[gang];
 
   ctx.fillStyle = styles.bg;
@@ -3064,10 +3066,10 @@ function makeWeatheredWoodPlanksSet(): {
     ctx.fillStyle = gr;
     ctx.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
     if (!dusty) {
-      // Damp/spilled drink glossy spot in roughness map
+      // Subtle matte dry wear variation (no glossy wet blotches)
       const rg = rctx.createRadialGradient(sx, sy, 2, sx, sy, sr);
-      rg.addColorStop(0, 'rgba(65, 65, 65, 0.72)');
-      rg.addColorStop(1, 'rgba(200, 200, 200, 0)');
+      rg.addColorStop(0, 'rgba(228, 228, 228, 0.42)');
+      rg.addColorStop(1, 'rgba(242, 242, 242, 0)');
       rctx.fillStyle = rg;
       rctx.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
     }
@@ -4322,13 +4324,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const busStopAd = finalizeTexture(makeBusStopAdCanvas(), maxAnisotropy, 1, 1, true);
 
   const streetSignPeachtree = finalizeTexture(makeStreetSignCanvas('PEACHTREE ST'), maxAnisotropy, 1, 1, true);
-  const streetSignBouldercrest = finalizeTexture(makeStreetSignCanvas('4TH STREET'), maxAnisotropy, 1, 1, true);
-  const streetSignBankhead = finalizeTexture(makeStreetSignCanvas('GRAPE STREET'), maxAnisotropy, 1, 1, true);
+  const streetSignBouldercrest = finalizeTexture(makeStreetSignCanvas('BOULDERCREST RD'), maxAnisotropy, 1, 1, true);
+  const streetSignBankhead = finalizeTexture(makeStreetSignCanvas('HOLLOWELL PKWY'), maxAnisotropy, 1, 1, true);
   const streetSignEdgewood = finalizeTexture(makeStreetSignCanvas('EDGEWOOD AVE'), maxAnisotropy, 1, 1, true);
-  const streetSignOldNatl = finalizeTexture(makeStreetSignCanvas('HOOVER AVE'), maxAnisotropy, 1, 1, true);
+  const streetSignOldNatl = finalizeTexture(makeStreetSignCanvas('OLD NATL HWY'), maxAnisotropy, 1, 1, true);
 
   const signEastBodega = finalizeTexture(
-    makeSignCanvas('4TH ST. MART', 'COLD DRINKS · DELI · PIRU BLOCK', '#1e0c0c', '#dc2626'),
+    makeSignCanvas('BOULDERCREST MART', 'COLD DRINKS · DELI · ZONE 6', '#1e0c0c', '#dc2626'),
     maxAnisotropy
   );
   const signCenterWings = finalizeTexture(
@@ -4336,23 +4338,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     maxAnisotropy
   );
   const signWestLiquor = finalizeTexture(
-    makeSignCanvas('GRAPE ST. 24H MART', 'GAS · LIQUOR · GRAPE ROW', '#1b0d29', '#a855f7'),
+    makeSignCanvas('BANKHEAD 24H MART', 'GAS · LIQUOR · WESTSIDE 4PF', '#0d172e', '#3b82f6'),
     maxAnisotropy
   );
   const signHideoutEast = finalizeTexture(
-    makeSignCanvas('4TH ST. PIRUS HQ', '4TH ST. HIDEOUT · MEMBERS ONLY', '#240909', '#ef4444'),
+    makeSignCanvas('ZONE 6 4L HQ', 'BOULDERCREST · MEMBERS ONLY', '#240909', '#ef4444'),
     maxAnisotropy
   );
   const signHideoutWest = finalizeTexture(
-    makeSignCanvas('GRAPE ST. CRIPS HQ', 'GRAPE STREET · PURPLE ROW', '#1c0c2e', '#c084fc'),
+    makeSignCanvas('WESTSIDE 4PF HQ', 'BANKHEAD · STUDIO CRIB', '#0c1733', '#60a5fa'),
     maxAnisotropy
   );
   const signHideoutEdgewood = finalizeTexture(
-    makeSignCanvas('ATL SLIME LOFT HQ', 'ATL SLIME · MIDTOWN GREEN', '#072416', '#22c55e'),
+    makeSignCanvas('YSL SLIME LOFT HQ', 'ZONE 3 · EDGEWOOD GREEN', '#072416', '#22c55e'),
     maxAnisotropy
   );
   const signHideoutOldNatl = finalizeTexture(
-    makeSignCanvas('HOOVER 30S HQ', 'HOOVER 30S HIDEOUT · SOUTHSIDE', '#291207', '#f97316'),
+    makeSignCanvas('SOUTHSIDE 85S HQ', 'OLD NATL HWY · BUNKER', '#241e09', '#eab308'),
     maxAnisotropy
   );
   const muralEast = finalizeTexture(makeMuralCanvas('eastside'), maxAnisotropy);
@@ -4385,21 +4387,21 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const stoneMasonryNormal = finalizeTexture(stoneSet.normal, maxAnisotropy, 2, 2, false);
 
   const neonRoofBlue = finalizeTexture(
-    makeRooftopNeonCanvas('STILWATER', 'PLAZA · HOTEL', '#e0faff', '#22d3ee'),
+    makeRooftopNeonCanvas('PEACHTREE', 'PLAZA · HOTEL', '#e0faff', '#22d3ee'),
     maxAnisotropy,
     1,
     1,
     true
   );
   const neonRoofOrange = finalizeTexture(
-    makeRooftopNeonCanvas('HOOVER 30S', 'SOUTHSIDE · LOUNGE', '#fff0d8', '#f97316'),
+    makeRooftopNeonCanvas('SOUTHSIDE 85S', 'OLD NATL · LOUNGE', '#fef9c3', '#eab308'),
     maxAnisotropy,
     1,
     1,
     true
   );
   const neonRoofPurple = finalizeTexture(
-    makeRooftopNeonCanvas('GRAPE STREET', 'PURPLE ROW · CLUB', '#f5e6ff', '#c084fc'),
+    makeRooftopNeonCanvas('BANKHEAD 4PF', 'WESTSIDE · CLUB', '#dbeafe', '#3b82f6'),
     maxAnisotropy,
     1,
     1,
@@ -4407,7 +4409,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   );
 
   const bladeHotel = finalizeTexture(
-    makeVerticalBladeSignCanvas('HOTEL', 'STILWATER', '#1a121b', '#f59e0b', '#fff5d6'),
+    makeVerticalBladeSignCanvas('HOTEL', 'PEACHTREE', '#1a121b', '#f59e0b', '#fff5d6'),
     maxAnisotropy,
     1,
     1,
@@ -4590,6 +4592,196 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const ammoCrateTex = finalizeTexture(makeAmmoCrateCanvas(), maxAnisotropy, 1, 1, true);
   const pizzaBoxTex = finalizeTexture(makePizzaBoxCanvas(), maxAnisotropy, 1, 1, true);
 
+  // Procedural Atlanta Zone 6 Tactical Turf Warboard (inspired by Saints Row 2 turf map layout — 100% custom Atlanta map!)
+  const makeTacticalWarboardCanvas = (): HTMLCanvasElement => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 384;
+    const g = c.getContext('2d')!;
+    // Dark weathered tactical blueprint paper over cork backing
+    g.fillStyle = '#151a22';
+    g.fillRect(0, 0, 512, 384);
+    g.strokeStyle = 'rgba(148,163,184,0.12)';
+    g.lineWidth = 1;
+    for (let x = 0; x <= 512; x += 32) {
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, 384);
+      g.stroke();
+    }
+    for (let y = 0; y <= 384; y += 32) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(512, y);
+      g.stroke();
+    }
+    // 4 Gang District Territory Contours (Zone 6 Red, 4PF Royal Blue, YSL Green, Southside Gold)
+    const zones: { x: number; y: number; w: number; h: number; fill: string; stroke: string; name: string }[] = [
+      { x: 34, y: 122, w: 145, h: 136, fill: 'rgba(220,38,38,0.22)', stroke: '#ef4444', name: 'ZONE 6 4L' },
+      { x: 332, y: 122, w: 145, h: 136, fill: 'rgba(37,99,235,0.24)', stroke: '#3b82f6', name: 'WESTSIDE 4PF' },
+      { x: 184, y: 26, w: 144, h: 98, fill: 'rgba(22,163,74,0.22)', stroke: '#22c55e', name: 'YSL SLIME' },
+      { x: 184, y: 262, w: 144, h: 98, fill: 'rgba(234,179,8,0.24)', stroke: '#eab308', name: 'SOUTHSIDE 85S' },
+    ];
+    for (const z of zones) {
+      g.fillStyle = z.fill;
+      g.fillRect(z.x, z.y, z.w, z.h);
+      g.strokeStyle = z.stroke;
+      g.lineWidth = 2.4;
+      g.strokeRect(z.x, z.y, z.w, z.h);
+    }
+    // Major Atlanta Road Grid (Peachtree N-S, Bankhead/Bouldercrest E-W, Side Corridors)
+    g.strokeStyle = '#334155';
+    g.lineWidth = 10;
+    for (const rx of [96, 176, 256, 336, 416]) {
+      g.beginPath();
+      g.moveTo(rx, 16);
+      g.lineTo(rx, 368);
+      g.stroke();
+    }
+    for (const rz of [96, 192, 288]) {
+      g.beginPath();
+      g.moveTo(20, rz);
+      g.lineTo(492, rz);
+      g.stroke();
+    }
+    // Centerline markings
+    g.strokeStyle = '#cbd5e1';
+    g.lineWidth = 1.2;
+    g.setLineDash([8, 6]);
+    g.beginPath();
+    g.moveTo(256, 18);
+    g.lineTo(256, 366);
+    g.moveTo(22, 192);
+    g.lineTo(490, 192);
+    g.stroke();
+    g.setLineDash([]);
+    // Red recon yarn lines connecting hideouts to Peachtree Crossroad
+    const pins: { x: number; y: number; color: string }[] = [
+      { x: 96, y: 170, color: '#ef4444' },
+      { x: 416, y: 170, color: '#3b82f6' },
+      { x: 256, y: 72, color: '#22c55e' },
+      { x: 256, y: 312, color: '#eab308' },
+      { x: 256, y: 192, color: '#f8fafc' },
+    ];
+    g.strokeStyle = 'rgba(239,68,68,0.75)';
+    g.lineWidth = 1.8;
+    for (let i = 0; i < 4; i++) {
+      g.beginPath();
+      g.moveTo(pins[i].x, pins[i].y);
+      g.lineTo(pins[4].x, pins[4].y);
+      g.stroke();
+    }
+    // District labels & Enterable / Train Station legend
+    g.font = 'bold 13px monospace';
+    g.fillStyle = '#e2e8f0';
+    g.fillText('ATLANTA ZONE 6 · TURF RECON', 18, 22);
+    g.font = 'bold 11px monospace';
+    for (const z of zones) {
+      g.fillStyle = '#f8fafc';
+      g.fillText(z.name, z.x + 8, z.y + 18);
+    }
+    // Legend bottom-left
+    const legendItems: [string, string][] = [
+      ['#e879f9', 'HIDEOUT HQ'],
+      ['#facc15', 'ARMORY / SHOP'],
+      ['#22c55e', 'MARTA RAIL'],
+    ];
+    legendItems.forEach(([col, txt], idx) => {
+      const ly = 326 + idx * 17;
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(28, ly - 4, 4.5, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#cbd5e1';
+      g.font = 'bold 10px monospace';
+      g.fillText(txt, 38, ly);
+    });
+    for (const p of pins) {
+      g.fillStyle = p.color;
+      g.beginPath();
+      g.arc(p.x, p.y, 6, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#090b10';
+      g.lineWidth = 1.5;
+      g.stroke();
+    }
+    return c;
+  };
+
+  // Procedural Dark Corrugated Alley Shutter w/ Crowned Skull & "STREET GANG" Graffiti (inspired by image_7fdc71c7.png)
+  const makeCrownedSkullShutterCanvas = (): HTMLCanvasElement => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const g = c.getContext('2d')!;
+    // Rusted dark corrugated steel slats
+    g.fillStyle = '#1b1817';
+    g.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 20) {
+      g.fillStyle = '#25211f';
+      g.fillRect(0, y, 512, 11);
+      g.fillStyle = '#100e0d';
+      g.fillRect(0, y + 11, 512, 4);
+      g.fillStyle = 'rgba(120,62,28,0.16)';
+      g.fillRect((y * 19) % 340, y + 2, 140, 8);
+    }
+    // Hand-sprayed chalk-bone Crown above Skull
+    g.save();
+    g.strokeStyle = 'rgba(226,214,192,0.78)';
+    g.lineWidth = 7;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(184, 152);
+    g.lineTo(170, 96);
+    g.lineTo(220, 128);
+    g.lineTo(256, 78);
+    g.lineTo(292, 128);
+    g.lineTo(342, 96);
+    g.lineTo(328, 152);
+    g.closePath();
+    g.stroke();
+    // Stylized Spray-Painted Skull Cranium
+    g.fillStyle = 'rgba(214,202,180,0.68)';
+    g.beginPath();
+    g.ellipse(256, 232, 74, 68, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillRect(212, 276, 88, 44);
+    // Dark hollowed eye sockets + nasal cavity + teeth slots
+    g.fillStyle = '#141110';
+    g.beginPath();
+    g.ellipse(228, 236, 20, 17, -0.15, 0, Math.PI * 2);
+    g.ellipse(284, 236, 20, 17, 0.15, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.moveTo(256, 250);
+    g.lineTo(244, 274);
+    g.lineTo(268, 274);
+    g.closePath();
+    g.fill();
+    for (let tx = 222; tx <= 290; tx += 17) {
+      g.fillRect(tx, 294, 5, 26);
+    }
+    // Stenciled "ZONE 6 · STREET" spray tag below skull
+    g.fillStyle = 'rgba(232,186,98,0.62)';
+    g.font = 'bold 42px Impact, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('STREET GANG', 256, 392);
+    g.fillStyle = 'rgba(214,202,180,0.45)';
+    g.font = 'bold 26px Impact, sans-serif';
+    g.fillText('ZONE 6 · ATL', 256, 434);
+    // Grime & spray paint drips
+    for (let d = 0; d < 28; d++) {
+      g.fillStyle = 'rgba(15,12,10,0.34)';
+      g.fillRect((d * 47) % 490, (d * 61) % 440, 14 + (d % 5) * 9, 44);
+    }
+    g.restore();
+    return c;
+  };
+
+  const tacticalWarboardTex = finalizeTexture(makeTacticalWarboardCanvas(), maxAnisotropy, 1, 1, true);
+  const crownedSkullShutterTex = finalizeTexture(makeCrownedSkullShutterCanvas(), maxAnisotropy, 1, 1, true);
+
   all.push(
     billboardZone6,
     billboardMusic,
@@ -4626,7 +4818,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     floorGrimeDecalTex,
     graffitiGarageDoor,
     ammoCrateTex,
-    pizzaBoxTex
+    pizzaBoxTex,
+    tacticalWarboardTex,
+    crownedSkullShutterTex
   );
 
   return {
@@ -4757,6 +4951,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     graffitiGarageDoor,
     ammoCrateTex,
     pizzaBoxTex,
+    tacticalWarboardTex,
+    crownedSkullShutterTex,
     disposeAll: () => all.forEach((t) => t.dispose()),
   };
 }

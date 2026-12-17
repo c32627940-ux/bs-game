@@ -34,7 +34,7 @@ interface GangSelectOverlayProps {
 
 const ARSENAL_MODE_LABEL: Record<WeaponId, string> = {
   draco: '7.62 Semi',
-  glock_switch: 'Full-Auto',
+  glock_switch: '9mm Semi · $250 BM',
   arp: 'Binary [N]',
   shotgun: '12G Pump',
 };
@@ -106,10 +106,8 @@ function MiniWeaponIcon({ weaponId }: { weaponId: WeaponId }) {
     return (
       <svg viewBox="0 0 96 42" className="w-11 h-5 text-zinc-100 shrink-0" fill="currentColor" aria-hidden="true">
         <path d="M22 8h54v8H22z" />
-        <rect x="17" y="7" width="6" height="8" rx="1" fill="#f59e0b" />
         <path d="M24 16h48v4H46l-3 5H33l-1-5h-8z" opacity="0.88" />
         <path d="M24 20h11l-4 14H20z" />
-        <path d="M21 34h9l-2 7h-9z" opacity="0.78" />
       </svg>
     );
   }
@@ -426,7 +424,7 @@ export function GangSelectOverlay({
               }}
             />
 
-            <div className="p-5 flex flex-col gap-4">
+            <div className="p-5 flex flex-col gap-3.5">
               {/* Crew Identity Header */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3.5">

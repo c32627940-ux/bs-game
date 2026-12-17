@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TrenchesEngine } from './game/engine';
 import {
   CameraPerspective,
+  CapturedPhoto,
   GANGS,
   GangId,
   GraphicsQuality,
@@ -15,10 +16,12 @@ import { HUD } from './components/HUD';
 import {
   getDesktopInfo,
   isDesktopRuntime,
+  isRustNativeRuntime,
   loadPersistedSettings,
   quitDesktopApp,
   savePersistedSettings,
   subscribeFullscreenChange,
+  syncRustPlayerState,
   toggleAppFullscreen,
 } from './desktop/bridge';
 
@@ -37,15 +40,29 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(() => isDesktopRuntime());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [capturedPhotos, setCapturedPhotos] = useState<CapturedPhoto[]>([]);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [engineRetryKey, setEngineRetryKey] = useState<number>(0);
 
   // Mount Three.js engine once inside isolated ref container
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
 
-    const engine = new TrenchesEngine(el, (snapshot) => {
-      setHud(snapshot);
-    });
+    setWebglError(null);
+    let engine: TrenchesEngine;
+    try {
+      engine = new TrenchesEngine(el, (snapshot) => {
+        setHud(snapshot);
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'WebGL graphics context could not be initialized.';
+      setWebglError(msg);
+      return;
+    }
     engineRef.current = engine;
     setGraphicsQuality(engine.getGraphicsQuality());
 
@@ -103,7 +120,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [engineRetryKey]);
 
   // Persist user settings automatically to %APPDATA% (EXE) or localStorage (Web)
   useEffect(() => {
@@ -117,6 +134,23 @@ export default function App() {
       muted,
     });
   }, [selectedGang, timeOfDay, perspective, graphicsQuality, sensitivity, muted]);
+
+  // Sync live gameplay state into native Rust zone6-core engine when running inside the Rust .exe
+  const lastRustSyncRef = useRef(0);
+  useEffect(() => {
+    if (!hud || !isRustNativeRuntime()) return;
+    const now = performance.now();
+    if (now - lastRustSyncRef.current < 1200) return;
+    lastRustSyncRef.current = now;
+    void syncRustPlayerState({
+      gang: hud.playerGang,
+      cash: hud.cash,
+      rep: hud.rep,
+      hp: hud.health,
+      armor: hud.armor,
+      kills: hud.kills,
+    });
+  }, [hud]);
 
   const handleSelectGang = (gang: GangId) => {
     setSelectedGang(gang);
@@ -164,6 +198,25 @@ export default function App() {
     engineRef.current?.selectWeapon(wid);
   };
 
+  const handleCapturePhoto = async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const dataUrl = await engine.captureGamePhoto();
+    if (!dataUrl) return;
+    const snap: CapturedPhoto = {
+      id: `snap_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      dataUrl,
+      zone: hud?.inPrison ? 'Fulton County Jail' : hud?.zoneName || 'Zone 6 ATL',
+      timestamp: hud?.clockText || 'Live',
+      caption: `${GANGS[hud?.playerGang ?? selectedGang].shortName} Street Snap`,
+    };
+    setCapturedPhotos((prev) => [snap, ...prev].slice(0, 16));
+  };
+
+  const handleDeletePhoto = (id: string) => {
+    setCapturedPhotos((prev) => prev.filter((p) => p.id !== id));
+  };
+
   const handleToggleFullscreen = async () => {
     const next = await toggleAppFullscreen();
     setIsFullscreen(next);
@@ -192,8 +245,43 @@ export default function App() {
       {/* Dedicated WebGL Mount Container */}
       <div ref={mountRef} className="w-full h-full" />
 
+      {/* WebGL Recovery Overlay (prevents blank screen if browser blocked or lost WebGL context) */}
+      {webglError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090b10] p-6">
+          <div className="w-full max-w-md bg-[#111520] border border-white/15 p-6 flex flex-col gap-4 shadow-2xl">
+            <div className="border-b border-white/10 pb-3">
+              <h2 className="font-display text-2xl font-bold uppercase tracking-wide text-white">
+                3D Graphics Unavailable
+              </h2>
+              <p className="text-xs text-zinc-400 mt-1">
+                Your browser paused or blocked the WebGL graphics context for this tab.
+              </p>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed bg-black/40 border border-white/10 p-3 font-mono-num break-words">
+              {webglError}
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEngineRetryKey((k) => k + 1)}
+                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-display text-sm font-bold uppercase tracking-wider cursor-pointer transition-colors"
+              >
+                Retry 3D Graphics
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold cursor-pointer transition-colors"
+              >
+                Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Gang Selection Screen (over live 3D city flyover) */}
-      {(!hud || hud.phase === 'select') && (
+      {!webglError && (!hud || hud.phase === 'select') && (
         <GangSelectOverlay
           selectedGang={selectedGang}
           onSelectGang={handleSelectGang}
@@ -241,8 +329,44 @@ export default function App() {
           onCallService={(svc) => engineRef.current?.phoneCallService(svc)}
           onBuyBlackMarketWeapon={(wid) => engineRef.current?.buyBlackMarketWeapon(wid)}
           onBuyBlackMarketGear={(item) => engineRef.current?.buyBlackMarketGear(item)}
+          capturedPhotos={capturedPhotos}
+          onCapturePhoto={handleCapturePhoto}
+          onDeletePhoto={handleDeletePhoto}
+          onToggleStudioBeat={() => engineRef.current?.toggleStudioBeat()}
+          onSelectStudioBeat={(idx) => engineRef.current?.selectStudioBeat(idx)}
+          onRallyFromRing={() => engineRef.current?.rallyHomiesFromRing()}
+          onSetCustomWaypoint={(x, z, label) => engineRef.current?.setCustomWaypoint(x, z, label)}
+          onClearCustomWaypoint={() => engineRef.current?.clearCustomWaypoint()}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
+          onToggleRpHub={() => engineRef.current?.toggleRpHub()}
+          onCloseRpHub={() => engineRef.current?.closeRpHub()}
+          onCloseRpChat={() => engineRef.current?.closeRpChat()}
+          onSubmitRpChat={(mode, text) => engineRef.current?.submitRpChat(mode, text)}
+          onEquipOrBuyOutfit={(id) => engineRef.current?.equipOrBuyOutfit(id)}
+          onEquipOrBuyChain={(id) => engineRef.current?.equipOrBuyChain(id)}
+          onEquipOrBuyHat={(id) => engineRef.current?.equipOrBuyHat(id)}
+          onSetWalkStyle={(style) => engineRef.current?.setWalkStyle(style)}
+          onSetStreetBio={(bio) => engineRef.current?.setStreetBio(bio)}
+          onSetCrewOrderMode={(mode) => engineRef.current?.setCrewOrderMode(mode)}
+          onUseRpItem={(item) => engineRef.current?.useRpInventoryItem(item)}
+          onSprayGraffiti={() => engineRef.current?.sprayGraffitiTag()}
+          onOpenCeeLoDice={() => engineRef.current?.openCeeLoDice()}
+          onCloseCeeLoDice={() => engineRef.current?.closeCeeLoDice()}
+          onSetCeeLoStake={(stake) => engineRef.current?.setCeeLoStake(stake)}
+          onRollCeeLoDice={() => engineRef.current?.rollCeeLoDice()}
+          onSelectNpcOption={(optionId) => engineRef.current?.selectNpcInteractionOption(optionId)}
+          onCloseNpcMenu={() => engineRef.current?.closeNpcInteractionMenu()}
+          onCloseAutoCustoms={() => engineRef.current?.closeAutoCustoms()}
+          onApplyAutoPaint={(hex, num, cost) => engineRef.current?.applyAutoPaint(hex, num, cost)}
+          onApplyAutoUnderglow={(hex, num, cost) =>
+            engineRef.current?.applyAutoUnderglow(hex, num, cost)
+          }
+          onUpgradeAutoArmor={() => engineRef.current?.upgradeAutoArmor()}
+          onUpgradeAutoTurbo={() => engineRef.current?.upgradeAutoTurbo()}
+          onRepairAndSwapPlates={() => engineRef.current?.repairAndSwapPlates()}
+          onRefuelActiveVehicle={() => engineRef.current?.refuelActiveVehicle()}
+          onLaunderDirtyCash={() => engineRef.current?.launderDirtyCash()}
         />
       )}
 

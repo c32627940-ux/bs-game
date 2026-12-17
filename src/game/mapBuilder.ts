@@ -14,6 +14,7 @@ import {
 import { ProceduralTextureSet } from './textures';
 import {
   buildAlleyClutter,
+  buildAlleyShutterMural,
   buildArchedBrickWallRun,
   buildArchedFootbridge,
   buildBmxBike,
@@ -21,9 +22,14 @@ import {
   buildBurnBarrel,
   buildBusStop,
   buildChinatownGate,
+  buildCurbsideMailboxAndBins,
   buildCurvedGrassMedian,
   buildElevatedTrainCar,
+  buildExposedWallStudFrame,
   buildFireHydrant,
+  buildGarageBasketballHoop,
+  buildGlockCaseAndClearMags,
+  buildTacticalWarboard,
   buildHoodDog,
   buildLushBushCluster,
   buildMailbox,
@@ -52,6 +58,20 @@ import {
   getSharedFoliageMaterials,
   HoodDogRig,
 } from './models';
+import { getCityElevation } from './terrain3d';
+import {
+  buildAtlantaBeltLineAndOrganicParks,
+  buildPeachtreeRoundabout,
+  buildTerrainConformedPlane,
+  buildTerrainConformedSidewalk,
+  conformRemainingWorldToTerrain,
+} from './organicCityFeatures';
+import {
+  buildDemoCityHighwayAndSkyline,
+  DemoCityHighwayBundle,
+} from './demoCityHighway';
+import { buildUrbanPropsPack } from './urbanPropsPack';
+import { buildExpandedOuterDistrictsAndDetails } from './expandedDistricts';
 
 export interface WorldBoxCollider {
   minX: number;
@@ -91,6 +111,9 @@ export interface HangoutSeat {
   gang: GangId;
   x: number;
   z: number;
+  /** World-space Y of the floor/surface the seat rests on (hideout room floor or porch ground). */
+  baseY: number;
+  /** Local height above baseY of the seat cushion top (used for bodyGroup.position.y). */
   seatY: number;
   yaw: number;
   standX: number;
@@ -134,6 +157,7 @@ export interface BuiltCityMap {
   ferrisWheelGroup: THREE.Group;
   ferrisWheelRotor: THREE.Group;
   hoodDogs: { rig: HoodDogRig; phase: number; baseHeadY: number }[];
+  demoCityHighway: DemoCityHighwayBundle;
   worldBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
@@ -183,6 +207,8 @@ export function buildAtlantaMap(
   const burnBarrelLights: THREE.PointLight[] = [];
   const skylineBeacons: THREE.Mesh[] = [];
 
+  const sceneStartChildCount = scene.children.length;
+  let activeBuildBaseY: number | null = null;
   const proxyUnitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const proxyColliderMat = new THREE.MeshBasicMaterial({ visible: false });
 
@@ -198,11 +224,18 @@ export function buildAtlantaMap(
     gang?: GangId,
     vaultable = false
   ) => {
+    const baseY = activeBuildBaseY !== null ? activeBuildBaseY : getCityElevation(cx, cz);
+    const adjCy = cy + baseY;
+    // Only extend grounded colliders downward into hillside slopes (-1.5m).
+    // Overhead colliders (doorway lintels, ceiling/roof slabs, bridges with localBottom > 0.35m)
+    // MUST keep their exact bottom Y so players & NPCs walk freely underneath every doorway!
+    const localBottom = cy - h / 2;
+    const minY = localBottom <= 0.35 ? adjCy - h / 2 - 1.5 : adjCy - h / 2;
     colliders.push({
       minX: cx - w / 2,
       maxX: cx + w / 2,
-      minY: cy - h / 2,
-      maxY: cy + h / 2,
+      minY,
+      maxY: adjCy + h / 2,
       minZ: cz - d / 2,
       maxZ: cz + d / 2,
       vaultable,
@@ -213,11 +246,12 @@ export function buildAtlantaMap(
       // Lightweight single-box raycast proxy avoids recursively testing 30+ sub-meshes per vehicle/prop
       // (Vaultable iron fences allow clean gunfire through the vertical wrought-iron pickets!)
       const proxy = new THREE.Mesh(proxyUnitBoxGeo, proxyColliderMat);
-      proxy.position.set(cx, cy, cz);
+      proxy.position.set(cx, adjCy, cz);
       proxy.scale.set(w, h, d);
       proxy.matrixAutoUpdate = false;
       proxy.updateMatrix();
       proxy.updateMatrixWorld(true);
+      proxy.userData.terrainConformed = true;
       scene.add(proxy);
       raycastMeshes.push(proxy);
     }
@@ -226,21 +260,11 @@ export function buildAtlantaMap(
     }
   };
 
-  // --- 1. EXPANSIVE BIG-CITY GROUND, AVENUES, BOULEVARDS & BACK CUTS ---
-  const outerGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(1100, 1100),
-    new THREE.MeshStandardMaterial({
-      color: 0x5c5550,
-      roughness: 0.95,
-      metalness: 0.02,
-    })
-  );
-  outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.y = -0.06;
-  outerGround.receiveShadow = true;
-  scene.add(outerGround);
+  // --- 1. EXPANSIVE HILLY PIEDMONT CITY GROUND, AVENUES, BOULEVARDS & BACK CUTS ---
+  // Note: Terrain3DSystem renders the continuous sculpted foothills beyond the city edge,
+  // so we omit the old flat gray outer plane that would otherwise clip through valleys.
 
-  // Playable city asphalt base (444m x 364m) with wet puddle roughness & tangent-space normal map
+  // Playable city asphalt base (444m x 364m) subdivided onto Atlanta's rolling Piedmont heightfield
   const asphaltTex = textures.asphalt.clone();
   asphaltTex.needsUpdate = true;
   asphaltTex.repeat.set(32, 26);
@@ -262,13 +286,7 @@ export function buildAtlantaMap(
   });
   wetSurfaceMaterials.push({ mat: playGroundMat, dryRoughness: 0.95, dryEnv: 0.34 });
 
-  const playGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(444, 364),
-    playGroundMat
-  );
-  playGround.rotation.x = -Math.PI / 2;
-  playGround.position.y = 0;
-  playGround.receiveShadow = true;
+  const playGround = buildTerrainConformedPlane(444, 364, 0, 0, 0, playGroundMat, 0, 4.5);
   scene.add(playGround);
   raycastMeshes.push(playGround);
 
@@ -295,6 +313,9 @@ export function buildAtlantaMap(
       roughness: 0.9,
       metalness: 0.02,
       envMapIntensity: 0.42,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     wetSurfaceMaterials.push({ mat, dryRoughness: 0.9, dryEnv: 0.42 });
     avenueMatCache.set(key, mat);
@@ -323,6 +344,9 @@ export function buildAtlantaMap(
       roughness: 0.88,
       metalness: 0.02,
       envMapIntensity: 0.44,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     wetSurfaceMaterials.push({ mat, dryRoughness: 0.88, dryEnv: 0.44 });
     resRoadMatCache.set(key, mat);
@@ -347,26 +371,33 @@ export function buildAtlantaMap(
     roughness: 0.9,
     metalness: 0.02,
     envMapIntensity: 0.42,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   wetSurfaceMaterials.push({ mat: intersectionAsphaltMat, dryRoughness: 0.9, dryEnv: 0.42 });
 
-  // Exact non-overlapping road grid: 5 North-South avenues x 5 East-West streets
+  // Exact non-overlapping road grid: 7 North-South avenues x 7 East-West streets (1.6x expanded Atlanta perimeter!)
   const nsRoads: { x: number; w: number; kind: 'ave' | 'res'; minZ: number; maxZ: number }[] = [
-    { x: -148, w: 14, kind: 'res', minZ: -176, maxZ: 176 },
-    { x: -72, w: 11, kind: 'res', minZ: -172, maxZ: 172 },
-    { x: 0, w: 20, kind: 'ave', minZ: -178, maxZ: 178 },
-    { x: 72, w: 11, kind: 'res', minZ: -172, maxZ: 172 },
-    { x: 148, w: 14, kind: 'res', minZ: -176, maxZ: 176 },
+    { x: -228, w: 14, kind: 'ave', minZ: -236, maxZ: 236 },
+    { x: -148, w: 14, kind: 'res', minZ: -236, maxZ: 236 },
+    { x: -72, w: 11, kind: 'res', minZ: -236, maxZ: 236 },
+    { x: 0, w: 20, kind: 'ave', minZ: -236, maxZ: 236 },
+    { x: 72, w: 11, kind: 'res', minZ: -236, maxZ: 236 },
+    { x: 148, w: 14, kind: 'res', minZ: -236, maxZ: 236 },
+    { x: 228, w: 14, kind: 'ave', minZ: -236, maxZ: 236 },
   ];
   const ewRoads: { z: number; w: number; kind: 'ave' | 'res'; minX: number; maxX: number }[] = [
-    { z: -112, w: 14, kind: 'ave', minX: -216, maxX: 216 },
-    { z: -62, w: 11.6, kind: 'res', minX: -212, maxX: 212 },
-    { z: 0, w: 16, kind: 'ave', minX: -218, maxX: 218 },
-    { z: 62, w: 11.6, kind: 'res', minX: -212, maxX: 212 },
-    { z: 112, w: 14, kind: 'ave', minX: -216, maxX: 216 },
+    { z: -188, w: 14, kind: 'ave', minX: -290, maxX: 290 },
+    { z: -112, w: 14, kind: 'ave', minX: -290, maxX: 290 },
+    { z: -62, w: 11.6, kind: 'res', minX: -290, maxX: 290 },
+    { z: 0, w: 16, kind: 'ave', minX: -290, maxX: 290 },
+    { z: 62, w: 11.6, kind: 'res', minX: -290, maxX: 290 },
+    { z: 112, w: 14, kind: 'ave', minX: -290, maxX: 290 },
+    { z: 188, w: 14, kind: 'ave', minX: -290, maxX: 290 },
   ];
 
-  const ROAD_Y = 0.022;
+  const ROAD_Y = 0.032;
 
   // Helper to subtract blocked intervals from [start, end] so zero road strips ever overlap!
   const splitIntervals = (start: number, end: number, cuts: [number, number][]): [number, number][] => {
@@ -386,24 +417,20 @@ export function buildAtlantaMap(
     return segs;
   };
 
-  // 1a. Build segmented North-South road strips (skipping intersection footprints + ATL Wings pedestrian plaza!)
+  // 1a. Build segmented North-South road strips conformed vertex-by-vertex onto Atlanta's hills
   const ewCuts: [number, number][] = ewRoads.map((r) => [r.z - r.w / 2, r.z + r.w / 2]);
   for (const ns of nsRoads) {
-    const cuts = ns.x === 0 ? [...ewCuts, [-92, -67.8] as [number, number]] : ewCuts;
-    const segs = splitIntervals(ns.minZ, ns.maxZ, cuts);
+    const segs = splitIntervals(ns.minZ, ns.maxZ, ewCuts);
     for (const [z0, z1] of segs) {
       const len = z1 - z0;
       const rep = Math.max(1, Math.round(len / 11));
       const mat = ns.kind === 'ave' ? makeAvenueMat(rep) : makeResidentialRoadMat(rep);
-      const strip = new THREE.Mesh(new THREE.PlaneGeometry(ns.w, len), mat);
-      strip.rotation.x = -Math.PI / 2;
-      strip.position.set(ns.x, ROAD_Y, (z0 + z1) / 2);
-      strip.receiveShadow = true;
+      const strip = buildTerrainConformedPlane(ns.w, len, ns.x, (z0 + z1) / 2, ROAD_Y, mat, 0, 3.5);
       scene.add(strip);
     }
   }
 
-  // 1b. Build segmented East-West road strips (skipping intersection footprints so zero Z-fighting!)
+  // 1b. Build segmented East-West road strips conformed onto Atlanta's rolling slopes
   const nsCuts: [number, number][] = nsRoads.map((r) => [r.x - r.w / 2, r.x + r.w / 2]);
   for (const ew of ewRoads) {
     const segs = splitIntervals(ew.minX, ew.maxX, nsCuts);
@@ -411,22 +438,15 @@ export function buildAtlantaMap(
       const len = x1 - x0;
       const rep = Math.max(1, Math.round(len / 11));
       const mat = ew.kind === 'ave' ? makeAvenueMat(rep) : makeResidentialRoadMat(rep);
-      const strip = new THREE.Mesh(new THREE.PlaneGeometry(ew.w, len), mat);
-      strip.rotation.x = -Math.PI / 2;
-      strip.rotation.z = Math.PI / 2;
-      strip.position.set((x0 + x1) / 2, ROAD_Y, ew.z);
-      strip.receiveShadow = true;
+      const strip = buildTerrainConformedPlane(ew.w, len, (x0 + x1) / 2, ew.z, ROAD_Y, mat, Math.PI / 2, 3.5);
       scene.add(strip);
     }
   }
 
-  // 1c. Build 25 clean unpainted asphalt intersection pads flush with all road segments
+  // 1c. Build 25 terrain-conformed asphalt intersection pads flush with all sloped road segments
   for (const ns of nsRoads) {
     for (const ew of ewRoads) {
-      const box = new THREE.Mesh(new THREE.PlaneGeometry(ns.w, ew.w), intersectionAsphaltMat);
-      box.rotation.x = -Math.PI / 2;
-      box.position.set(ns.x, ROAD_Y, ew.z);
-      box.receiveShadow = true;
+      const box = buildTerrainConformedPlane(ns.w, ew.w, ns.x, ew.z, ROAD_Y, intersectionAsphaltMat, 0, 3.5);
       scene.add(box);
     }
   }
@@ -443,88 +463,76 @@ export function buildAtlantaMap(
   });
   wetSurfaceMaterials.push({ mat: sidewalkMat, dryRoughness: 0.95, dryEnv: 0.32 });
 
-  const sidewalkPads: [number, number, number, number][] = [
-    // Core Main Blocks (Bouldercrest & Bankhead — exact same layout!)
-    [-38, -33, 52, 46],
-    [-38, 33, 52, 46],
-    [-108, -33, 58, 46],
-    [-108, 33, 58, 46],
-    [38, -33, 52, 46],
-    [38, 33, 52, 46],
-    [108, -33, 58, 46],
-    [108, 33, 58, 46],
-    // Inner North & South Strip Pads (between Z = +-68 and +-102)
-    [-38, -85, 52, 34],
-    [38, -85, 52, 34],
-    // Dedicated Pedestrian Plaza connecting East/West blocks cleanly beneath ATL Wings & Cutz
-    [0, -80, 24, 24],
-    [-108, -85, 58, 34],
-    [108, -85, 58, 34],
-    [-38, 85, 52, 34],
-    [38, 85, 52, 34],
-    [-108, 85, 58, 34],
-    [108, 85, 58, 34],
-    // Outer North Midtown / Edgewood Plaza Pads (Z = -122..-168)
-    [-38, -145, 52, 46],
-    [38, -145, 52, 46],
-    [-108, -145, 58, 46],
-    [108, -145, 58, 46],
-    // Outer South Old Nat'l / Mechanicsville Pads (Z = +122..+168)
-    [-38, 145, 52, 46],
-    [38, 145, 52, 46],
-    [-108, 145, 58, 46],
-    [108, 145, 58, 46],
-    // Far West Kirkwood Blocks (X = -158..-210)
-    [-184, -33, 52, 46],
-    [-184, 33, 52, 46],
-    [-184, -85, 52, 34],
-    [-184, 85, 52, 34],
-    [-184, -145, 52, 46],
-    [-184, 145, 52, 46],
-    // Far East West Lake Blocks (X = +158..+210)
-    [184, -33, 52, 46],
-    [184, 33, 52, 46],
-    [184, -85, 52, 34],
-    [184, 85, 52, 34],
-    [184, -145, 52, 46],
-    [184, 145, 52, 46],
+  // Raised Sidewalk Islands tiled seamlessly flush against every road curb (zero gutter gaps!)
+  // 8 X-bands x 8 Z-bands computed directly from nsRoads & ewRoads exact asphalt edges:
+  const sidewalkXBands: [number, number][] = [
+    [-290, -235],    // Outer West Kirkwood Cul-de-Sac & Trap Houses
+    [-221, -155],    // Far West Kirkwood Porch Row
+    [-141, -77.5],   // Outer West Projects / Piru
+    [-66.5, -10],    // Inner West Bouldercrest
+    [10, 66.5],      // Inner East Bankhead / Chinatown
+    [77.5, 141],     // Outer East Grape St. Row
+    [155, 221],      // Far East West Lake
+    [235, 290],      // Outer East Bankhead Strip Mall, Gas Station & Car Wash
   ];
+  const sidewalkZBands: [number, number][] = [
+    [-236, -195],    // Outer North Grant Park, Skate Plaza & Basketball Courts
+    [-181, -119],    // North Edgewood Midtown
+    [-105, -67.8],   // Inner North Trenches
+    [-56.2, -8],     // Core North Main Blocks
+    [8, 56.2],       // Core South Main Blocks
+    [67.8, 105],     // Inner South Trenches
+    [119, 181],      // South Old Nat'l / Hoover
+    [195, 236],      // Outer South Mechanicsville Auto Yard & Cut-Throughs
+  ];
+  const sidewalkPads: [number, number, number, number][] = [];
+  for (const [x0, x1] of sidewalkXBands) {
+    for (const [z0, z1] of sidewalkZBands) {
+      sidewalkPads.push([(x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0]);
+    }
+  }
 
   for (const [sx, sz, sw, sd] of sidewalkPads) {
-    const swMesh = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.16, sd), sidewalkMat);
-    swMesh.position.set(sx, 0.08, sz);
-    swMesh.receiveShadow = true;
+    const swMesh = buildTerrainConformedSidewalk(sx, sz, sw, sd, sidewalkMat);
     scene.add(swMesh);
   }
 
-  // Crosswalks & STOP threshold bars strictly fitted to each intersection's exact asphalt dimensions!
+  // Crosswalks & STOP threshold bars strictly fitted to all 13 major intersections!
   const stripeMat = new THREE.MeshStandardMaterial({
     color: 0xd0d5dc,
-    roughness: 0.88,
+    roughness: 0.9,
     metalness: 0.01,
-    envMapIntensity: 0.35,
+    envMapIntensity: 0.05,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
   const majorIntersections: { ix: number; iz: number; nsW: number; ewW: number }[] = [
     { ix: 0, iz: 0, nsW: 20, ewW: 16 },
+    { ix: 0, iz: -62, nsW: 20, ewW: 11.6 },
+    { ix: 0, iz: 62, nsW: 20, ewW: 11.6 },
     { ix: 0, iz: -112, nsW: 20, ewW: 14 },
     { ix: 0, iz: 112, nsW: 20, ewW: 14 },
+    { ix: -72, iz: 0, nsW: 11, ewW: 16 },
+    { ix: 72, iz: 0, nsW: 11, ewW: 16 },
+    { ix: -72, iz: -112, nsW: 11, ewW: 14 },
+    { ix: 72, iz: -112, nsW: 11, ewW: 14 },
+    { ix: -72, iz: 112, nsW: 11, ewW: 14 },
+    { ix: 72, iz: 112, nsW: 11, ewW: 14 },
     { ix: -148, iz: 0, nsW: 14, ewW: 16 },
     { ix: 148, iz: 0, nsW: 14, ewW: 16 },
   ];
   for (const { ix, iz, nsW, ewW } of majorIntersections) {
-    const halfNS = nsW / 2;
-    const halfEW = ewW / 2;
+    // Center (0, 0) is the curved Peachtree Traffic Circle Roundabout — place crosswalks cleanly outside its 12.2m apron!
+    const isRoundabout = ix === 0 && iz === 0;
+    const halfNS = isRoundabout ? 13.0 : nsW / 2;
+    const halfEW = isRoundabout ? 13.0 : ewW / 2;
     const nsStripes = nsW >= 18 ? 5 : 4;
     const nsSpacing = (nsW - 3.6) / (nsStripes - 1);
     for (let i = 0; i < nsStripes; i++) {
       const offX = -(nsW - 3.6) / 2 + i * nsSpacing;
       for (const sideZ of [-1, 1]) {
-        const s = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 2.6), stripeMat);
-        s.rotation.x = -Math.PI / 2;
-        s.position.set(ix + offX, 0.035, iz + sideZ * (halfEW + 1.7));
+        const s = buildTerrainConformedPlane(1.05, 2.6, ix + offX, iz + sideZ * (halfEW + 1.7), 0.058, stripeMat, 0, 2.5);
         scene.add(s);
       }
     }
@@ -533,24 +541,20 @@ export function buildAtlantaMap(
     for (let i = 0; i < ewStripes; i++) {
       const offZ = -(ewW - 3.4) / 2 + i * ewSpacing;
       for (const sideX of [-1, 1]) {
-        const s = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.05), stripeMat);
-        s.rotation.x = -Math.PI / 2;
-        s.position.set(ix + sideX * (halfNS + 1.7), 0.035, iz + offZ);
+        const s = buildTerrainConformedPlane(2.6, 1.05, ix + sideX * (halfNS + 1.7), iz + offZ, 0.058, stripeMat, 0, 2.5);
         scene.add(s);
       }
     }
     // Crisp thermoplastic white STOP threshold bars strictly inside road lanes before each crosswalk
-    const nsLaneW = Math.max(3.6, halfNS - 2.4);
-    const ewLaneW = Math.max(3.4, halfEW - 2.2);
+    const nsLaneW = Math.max(3.6, nsW / 2 - 2.4);
+    const ewLaneW = Math.max(3.4, ewW / 2 - 2.2);
     for (const [bx, bz, bw, bd] of [
-      [ix - halfNS * 0.48, iz - (halfEW + 3.8), nsLaneW, 0.55],
-      [ix + halfNS * 0.48, iz + (halfEW + 3.8), nsLaneW, 0.55],
-      [ix - (halfNS + 3.8), iz + halfEW * 0.46, 0.55, ewLaneW],
-      [ix + (halfNS + 3.8), iz - halfEW * 0.46, 0.55, ewLaneW],
+      [ix - (nsW / 2) * 0.48, iz - (halfEW + 3.8), nsLaneW, 0.55],
+      [ix + (nsW / 2) * 0.48, iz + (halfEW + 3.8), nsLaneW, 0.55],
+      [ix - (halfNS + 3.8), iz + (ewW / 2) * 0.46, 0.55, ewLaneW],
+      [ix + (halfNS + 3.8), iz - (ewW / 2) * 0.46, 0.55, ewLaneW],
     ] as [number, number, number, number][]) {
-      const stopBar = new THREE.Mesh(new THREE.PlaneGeometry(bw, bd), stripeMat);
-      stopBar.rotation.x = -Math.PI / 2;
-      stopBar.position.set(bx, 0.034, bz);
+      const stopBar = buildTerrainConformedPlane(bw, bd, bx, bz, 0.058, stripeMat, 0, 2.5);
       scene.add(stopBar);
     }
   }
@@ -564,26 +568,29 @@ export function buildAtlantaMap(
     envMapIntensity: 0.32,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
   });
-  const arrowGeo = new THREE.PlaneGeometry(1.65, 4.0);
   const arrowPlacements: [number, number, number][] = [
-    [-4.6, -23.5, Math.PI], [4.6, 23.5, 0],
+    [-4.6, -24.5, Math.PI], [4.6, 24.5, 0],
     [-4.6, -48, Math.PI], [4.6, 48, 0],
     [-4.6, -98, Math.PI], [4.6, 98, 0],
-    [-21, 3.8, -Math.PI / 2], [21, -3.8, Math.PI / 2],
+    [-23, 3.8, -Math.PI / 2], [23, -3.8, Math.PI / 2],
     [-58, 3.8, -Math.PI / 2], [58, -3.8, Math.PI / 2],
   ];
   for (const [ax, az, arot] of arrowPlacements) {
-    const arr = new THREE.Mesh(arrowGeo, roadArrowMat);
-    arr.rotation.x = -Math.PI / 2;
-    arr.rotation.z = arot;
-    arr.position.set(ax, 0.036, az);
+    const arr = buildTerrainConformedPlane(1.65, 4.0, ax, az, 0.064, roadArrowMat, arot, 2.0);
     scene.add(arr);
   }
 
   // --- 2. COMPOSITE MULTI-PART ARCHITECTURAL BUILDING BUILDER ---
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x3b3837, roughness: 0.94 });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3837,
+    roughness: 0.94,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
   const trimConcreteMat = new THREE.MeshStandardMaterial({ color: 0xd4cab9, roughness: 0.82 });
   const stoneMasonryMat = new THREE.MeshStandardMaterial({
     map: textures.stoneMasonry,
@@ -632,12 +639,12 @@ export function buildAtlantaMap(
   const storeGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e2c3e,
     emissive: 0x2c2519,
-    emissiveIntensity: 0.3,
-    metalness: 0.32,
-    roughness: 0.18,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.78,
+    emissiveIntensity: 0.28,
+    metalness: 0.06,
+    roughness: 0.82,
+    clearcoat: 0,
+    specularIntensity: 0.10,
+    envMapIntensity: 0.06,
   });
 
   // 6 distinct architectural masonry variants (pure tileable matte brick, brownstone, ochre brick, cream sandstone, sage masonry & travertine!)
@@ -718,31 +725,31 @@ export function buildAtlantaMap(
   });
   const winGlassDarkMat = new THREE.MeshPhysicalMaterial({
     color: 0x162230,
-    metalness: 0.34,
-    roughness: 0.16,
-    clearcoat: 0.48,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 0.82,
+    metalness: 0.06,
+    roughness: 0.82,
+    clearcoat: 0,
+    specularIntensity: 0.10,
+    envMapIntensity: 0.06,
   });
   const winGlassWarmMat = new THREE.MeshPhysicalMaterial({
     color: 0xffd796,
     emissive: 0xffb34d,
-    emissiveIntensity: 0.36,
-    metalness: 0.15,
-    roughness: 0.2,
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.62,
+    emissiveIntensity: 0.34,
+    metalness: 0.04,
+    roughness: 0.84,
+    clearcoat: 0,
+    specularIntensity: 0.08,
+    envMapIntensity: 0.05,
   });
   const winGlassCoolMat = new THREE.MeshPhysicalMaterial({
     color: 0xa4cdf0,
     emissive: 0x6baee8,
-    emissiveIntensity: 0.28,
-    metalness: 0.18,
-    roughness: 0.2,
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.62,
+    emissiveIntensity: 0.26,
+    metalness: 0.04,
+    roughness: 0.84,
+    clearcoat: 0,
+    specularIntensity: 0.08,
+    envMapIntensity: 0.05,
   });
   const winAcMat = new THREE.MeshStandardMaterial({
     color: 0x8c929a,
@@ -797,7 +804,7 @@ export function buildAtlantaMap(
     sz = 1,
     rotX = 0
   ) => {
-    instDummy.position.set(x, y, z);
+    instDummy.position.set(x, y + (activeBuildBaseY ?? 0), z);
     instDummy.rotation.set(0, rotY, 0);
     if (rotX !== 0) instDummy.rotateX(rotX);
     instDummy.scale.set(sx, sy, sz);
@@ -866,8 +873,11 @@ export function buildAtlantaMap(
     waterTower?: boolean;
     detailed?: boolean;
   }) => {
+    const baseY = getCityElevation(opts.x, opts.z);
+    activeBuildBaseY = baseY;
     const group = new THREE.Group();
-    group.position.set(opts.x, 0, opts.z);
+    group.position.set(opts.x, baseY, opts.z);
+    group.userData.terrainConformed = true;
 
     const hash = Math.abs(Math.round(opts.x * 13 + opts.z * 29 + opts.w * 5 + opts.d * 3));
 
@@ -895,12 +905,18 @@ export function buildAtlantaMap(
     body.receiveShadow = true;
     group.add(body);
 
-    // Sculpted ashlar stone base plinth + ground-floor commercial wainscot band
+    // Sculpted ashlar stone base plinth + automatic hillside retaining foundation down to lowest corner!
+    const hC0 = getCityElevation(opts.x - opts.w / 2, opts.z - opts.d / 2);
+    const hC1 = getCityElevation(opts.x + opts.w / 2, opts.z - opts.d / 2);
+    const hC2 = getCityElevation(opts.x - opts.w / 2, opts.z + opts.d / 2);
+    const hC3 = getCityElevation(opts.x + opts.w / 2, opts.z + opts.d / 2);
+    const slopeDrop = Math.max(0, baseY - Math.min(hC0, hC1, hC2, hC3));
+    const plinthH = 0.88 + slopeDrop + 0.85;
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(opts.w + 0.44, 0.88, opts.d + 0.44),
+      new THREE.BoxGeometry(opts.w + 0.44, plinthH, opts.d + 0.44),
       plinthMat
     );
-    plinth.position.y = 0.44;
+    plinth.position.y = 0.88 - plinthH / 2;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
     group.add(plinth);
@@ -930,30 +946,40 @@ export function buildAtlantaMap(
       group.add(ledge);
     }
 
-    // Stepped 3-tier Stilwater overhanging cornice & parapet crown
+    // Stepped 3-tier Stilwater overhanging cornice & open perimeter parapet crown (zero roof Z-fighting!)
     const corniceLower = new THREE.Mesh(
       new THREE.BoxGeometry(opts.w + 0.48, 0.28, opts.d + 0.48),
       stoneMasonryMat
     );
     corniceLower.position.y = opts.h - 0.14;
     const corniceUpper = new THREE.Mesh(
-      new THREE.BoxGeometry(opts.w + 0.94, 0.36, opts.d + 0.94),
+      new THREE.BoxGeometry(opts.w + 0.94, 0.34, opts.d + 0.94),
       trimConcreteMat
     );
     corniceUpper.position.y = opts.h + 0.16;
     corniceUpper.castShadow = true;
-    const parapet = new THREE.Mesh(
-      new THREE.BoxGeometry(opts.w + 0.56, 0.62, opts.d + 0.56),
-      wallMat
-    );
-    parapet.position.y = opts.h + 0.58;
-    parapet.castShadow = true;
-    const parapetCap = new THREE.Mesh(
-      new THREE.BoxGeometry(opts.w + 0.76, 0.18, opts.d + 0.76),
-      trimConcreteMat
-    );
-    parapetCap.position.y = opts.h + 0.94;
-    group.add(corniceLower, corniceUpper, parapet, parapetCap);
+    // Open 4-wall perimeter parapet + stone coping rim around the tar roof deck (never overlaps roof center!)
+    const pThick = 0.46;
+    const pOuterW = opts.w + 0.56;
+    const pOuterD = opts.d + 0.56;
+    for (const sz of [-1, 1]) {
+      const pBar = new THREE.Mesh(new THREE.BoxGeometry(pOuterW, 0.62, pThick), wallMat);
+      pBar.position.set(0, opts.h + 0.62, sz * (pOuterD / 2 - pThick / 2));
+      pBar.castShadow = true;
+      const cBar = new THREE.Mesh(new THREE.BoxGeometry(pOuterW + 0.2, 0.16, pThick + 0.18), trimConcreteMat);
+      cBar.position.set(0, opts.h + 1.0, sz * (pOuterD / 2 - pThick / 2));
+      group.add(pBar, cBar);
+    }
+    for (const sx of [-1, 1]) {
+      const innerD = Math.max(0.5, pOuterD - pThick * 2);
+      const pSide = new THREE.Mesh(new THREE.BoxGeometry(pThick, 0.62, innerD), wallMat);
+      pSide.position.set(sx * (pOuterW / 2 - pThick / 2), opts.h + 0.62, 0);
+      pSide.castShadow = true;
+      const cSide = new THREE.Mesh(new THREE.BoxGeometry(pThick + 0.18, 0.16, innerD), trimConcreteMat);
+      cSide.position.set(sx * (pOuterW / 2 - pThick / 2), opts.h + 1.0, 0);
+      group.add(pSide, cSide);
+    }
+    group.add(corniceLower, corniceUpper);
 
     // Determine primary street-facing facade (towards nearest main avenue)
     const primaryFace: FaceDir =
@@ -1203,8 +1229,8 @@ export function buildAtlantaMap(
       }
     }
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(opts.w - 0.3, 0.18, opts.d - 0.3), roofMat);
-    roof.position.y = opts.h + 0.78;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(opts.w - 0.42, 0.18, opts.d - 0.42), roofMat);
+    roof.position.y = opts.h + 0.46;
     group.add(roof);
 
     // Stepped Upper Architectural Setback Penthouse / Mechanical Crown (breaks rectangular silhouette!)
@@ -1439,6 +1465,7 @@ export function buildAtlantaMap(
 
     scene.add(group);
     registerBox(body, opts.x, opts.h / 2, opts.z, opts.w, opts.h, opts.d, true, opts.gang);
+    activeBuildBaseY = null;
   };
 
   // =========================================================================
@@ -1456,7 +1483,7 @@ export function buildAtlantaMap(
     x: -94, z: -26, w: 18, h: 14, d: 14, facade: 'brick', gang: 'eastside',
     muralTex: textures.muralEast, muralFace: 'east', shutterFace: 'south',
   });
-  addBuilding({ x: -118, z: -42, w: 18, h: 13, d: 20, facade: 'brick', gang: 'eastside' });
+  addBuilding({ x: -121.5, z: -42, w: 16, h: 13, d: 20, facade: 'brick', gang: 'eastside' });
   addBuilding({
     x: -94, z: 26, w: 18, h: 13.5, d: 15, facade: 'brick', gang: 'eastside',
     muralTex: textures.muralEast, muralFace: 'east', shutterFace: 'north',
@@ -1465,43 +1492,38 @@ export function buildAtlantaMap(
   addBuilding({ x: -30, z: 48, w: 18, h: 9, d: 13, facade: 'brick', gang: 'eastside' });
   addBuilding({ x: -54, z: 46, w: 14, h: 10, d: 14, facade: 'brick', gang: 'eastside', shutterFace: 'north' });
 
-  // Upgraded Eastside Streetball Court Complex (SW Inner Plaza at x:-34, z:22)
-  const court = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 20),
-    new THREE.MeshStandardMaterial({
-      map: textures.courtSurface,
-      normalMap: textures.asphaltNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.86,
-      metalness: 0.02,
-      envMapIntensity: 0.36,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    })
-  );
-  court.rotation.x = -Math.PI / 2;
-  court.position.set(-34, 0.18, 22);
-  court.receiveShadow = true;
+  // Upgraded Eastside Streetball Court Complex (SW Inner Plaza at x:-34, z:22) — terrain conformed!
+  const courtMat = new THREE.MeshStandardMaterial({
+    map: textures.courtSurface,
+    normalMap: textures.asphaltNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.86,
+    metalness: 0.02,
+    envMapIntensity: 0.36,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const court = buildTerrainConformedPlane(18, 20, -34, 22, 0.195, courtMat, 0, 3.0);
   scene.add(court);
 
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, metalness: 0.78, roughness: 0.32 });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.75 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x22262c, metalness: 0.22, roughness: 0.84, envMapIntensity: 0.04 });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.02 });
   const glassBackboardMat = new THREE.MeshPhysicalMaterial({
     color: 0xdbeafe,
-    roughness: 0.08,
-    metalness: 0.1,
+    roughness: 0.72,
+    metalness: 0.04,
     transparent: true,
-    opacity: 0.56,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    opacity: 0.48,
+    clearcoat: 0,
+    envMapIntensity: 0.04,
   });
-  const boardBorderMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.65, roughness: 0.28 });
+  const boardBorderMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82, metalness: 0.02, envMapIntensity: 0.03 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.22, roughness: 0.78, envMapIntensity: 0.04 });
   const netMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
-    roughness: 0.5,
-    metalness: 0.35,
+    roughness: 0.88,
+    metalness: 0.05,
     transparent: true,
     opacity: 0.72,
     wireframe: true,
@@ -1564,7 +1586,7 @@ export function buildAtlantaMap(
   }
 
   // 3-Tier Aluminum Spectator Bleachers along West Sideline of Streetball Court
-  const bleacherMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.72, roughness: 0.34 });
+  const bleacherMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.22, roughness: 0.78, envMapIntensity: 0.04 });
   const bleacherGroup = new THREE.Group();
   bleacherGroup.position.set(-45.1, 0.16, 22);
   for (let tier = 0; tier < 3; tier++) {
@@ -1668,7 +1690,7 @@ export function buildAtlantaMap(
     x: 94, z: 26, w: 18, h: 13.5, d: 14, facade: 'stucco', gang: 'westend',
     muralTex: textures.muralWest, muralFace: 'west', shutterFace: 'north', neonSign: 'purple', neonFace: 'west',
   });
-  addBuilding({ x: 118, z: 42, w: 18, h: 12.5, d: 20, facade: 'stucco', gang: 'westend' });
+  addBuilding({ x: 121.5, z: 42, w: 16, h: 12.5, d: 20, facade: 'stucco', gang: 'westend' });
 
   // =========================================================================
   // A2. AUTHENTIC ATLANTA RESIDENTIAL TRENCHES CORRIDORS (Z = +62 & Z = -62!)
@@ -1706,11 +1728,8 @@ export function buildAtlantaMap(
     const lawnDepth = Math.abs(opts.houseZ - opts.fenceZ) + 12.2;
     const lawnCenterZ = (opts.houseZ + opts.fenceZ) / 2 - dir * 3.5;
 
-    // Lush suburban grass lawn cleanly clamped inside sidewalk pads
-    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(lawnSpanX, lawnDepth), residentialLawnMat);
-    lawn.rotation.x = -Math.PI / 2;
-    lawn.position.set(lawnCenterX, 0.178, lawnCenterZ);
-    lawn.receiveShadow = true;
+    // Lush suburban grass lawn conformed onto rolling Piedmont hillside cleanly above sidewalk (0.16)
+    const lawn = buildTerrainConformedPlane(lawnSpanX, lawnDepth, lawnCenterX, lawnCenterZ, 0.19, residentialLawnMat, 0, 3.5);
     scene.add(lawn);
 
     opts.houseXs.forEach((hx, idx) => {
@@ -1729,6 +1748,8 @@ export function buildAtlantaMap(
         width: hw,
         depth: hd,
       });
+      built.group.userData.needsFoundationSkirt = true;
+      built.group.userData.foundationFootprint = { x: hx, z: opts.houseZ, w: hw, d: hd };
       scene.add(built.group);
       registerBox(built.group, hx, built.h / 2, opts.houseZ, hw, built.h, hd, true, opts.gang);
 
@@ -1887,7 +1908,7 @@ export function buildAtlantaMap(
   });
   addBuilding({ x: -50, z: -152, w: 22, h: 18, d: 18, facade: 'concrete', gang: 'edgewood', shutterFace: 'south' });
   addBuilding({ x: 26, z: -134, w: 20, h: 16, d: 16, facade: 'concrete', gang: 'edgewood' });
-  addBuilding({ x: 52, z: -158.5, w: 20, h: 21, d: 18, facade: 'brick', gang: 'edgewood' });
+  addBuilding({ x: 52, z: -161.5, w: 20, h: 21, d: 15, facade: 'brick', gang: 'edgewood' });
   addBuilding({ x: -96, z: -136, w: 22, h: 15, d: 18, facade: 'brick', gang: 'edgewood', detailed: false });
   addBuilding({ x: -122, z: -156, w: 20, h: 13, d: 16, facade: 'concrete', detailed: false });
   addBuilding({ x: 96, z: -136, w: 22, h: 17, d: 18, facade: 'stucco', gang: 'edgewood', detailed: false });
@@ -1899,7 +1920,7 @@ export function buildAtlantaMap(
     signTex: textures.signWestLiquor, signFace: 'north',
   });
   addBuilding({ x: -26, z: 136, w: 20, h: 11, d: 16, facade: 'brick', gang: 'oldnatl', shutterFace: 'north' });
-  addBuilding({ x: -50, z: 158.5, w: 24, h: 12, d: 16, facade: 'concrete', gang: 'oldnatl', detailed: false });
+  addBuilding({ x: -50, z: 161.5, w: 24, h: 12, d: 14, facade: 'concrete', gang: 'oldnatl', detailed: false });
   addBuilding({ x: 52, z: 154, w: 22, h: 14, d: 16, facade: 'brick', gang: 'oldnatl', detailed: false });
   addBuilding({ x: -98, z: 138, w: 26, h: 10, d: 18, facade: 'concrete', gang: 'oldnatl', detailed: false });
   addBuilding({ x: -124, z: 158, w: 20, h: 9, d: 14, facade: 'brick', detailed: false });
@@ -1933,8 +1954,15 @@ export function buildAtlantaMap(
       sidingNormal: textures.woodSidingNormal,
       sidingTint: ph.tint,
     });
-    scene.add(built.group);
     const rotated = Math.abs(Math.sin(ph.rotY)) > 0.7;
+    built.group.userData.needsFoundationSkirt = true;
+    built.group.userData.foundationFootprint = {
+      x: ph.x,
+      z: ph.z,
+      w: rotated ? built.d : built.w,
+      d: rotated ? built.w : built.d,
+    };
+    scene.add(built.group);
     registerBox(
       built.group,
       ph.x,
@@ -2048,6 +2076,9 @@ export function buildAtlantaMap(
     map: textures.dirtyRugTex,
     roughness: 0.96,
     metalness: 0.01,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const wallDamageDecalMat = new THREE.MeshStandardMaterial({
     map: textures.wallDamageDecalTex,
@@ -2451,6 +2482,7 @@ export function buildAtlantaMap(
     muralTex: THREE.Texture;
   }) => {
     const gangCfg = GANGS[opts.gang];
+    activeBuildBaseY = getCityElevation(opts.x, opts.z);
     const h = opts.h;
     const t = 0.44; // Solid structural exterior wall thickness
     const pt = 0.24; // Real interior partition wall thickness
@@ -2486,9 +2518,16 @@ export function buildAtlantaMap(
     });
 
     const compoundGroup = new THREE.Group();
-    compoundGroup.position.set(opts.x, 0, opts.z);
+    compoundGroup.position.set(opts.x, activeBuildBaseY, opts.z);
     compoundGroup.rotation.y = frontRotY;
+    compoundGroup.userData.terrainConformed = true;
     scene.add(compoundGroup);
+
+    // Exact-footprint recessed stone foundation base sitting strictly beneath the floor slab (zero Z-fighting!)
+    const hBasePlinth = new THREE.Mesh(new THREE.BoxGeometry(spanX - 0.14, 1.35, spanZ - 0.14), plinthMat);
+    hBasePlinth.position.set(0, -0.68, 0);
+    hBasePlinth.receiveShadow = true;
+    compoundGroup.add(hBasePlinth);
 
     // Helper: register a world-space hangout seat (couch, barstool, studio chair, vocal booth, porch bench, cot)
     // Computes exact facing yaw & collision-safe stand-up coordinates regardless of compound doorFace orientation.
@@ -2511,11 +2550,16 @@ export function buildAtlantaMap(
       const yaw = Math.atan2(-dx, -dz);
       const standX = kind === 'studio_booth' ? sw.x : sw.x + (dx / dLen) * standDist;
       const standZ = kind === 'studio_booth' ? sw.z : sw.z + (dz / dLen) * standDist;
+      // Interior hideout rooms sit on roomGroup at y = +0.245 above compoundGroup.position.y (activeBuildBaseY);
+      // exterior porch benches sit directly on compoundGroup at y = 0.
+      const compoundBaseY = activeBuildBaseY ?? getCityElevation(sw.x, sw.z);
+      const baseY = kind === 'porch_bench' ? compoundBaseY : compoundBaseY + 0.245;
       hangoutSeats.push({
         id: `${opts.id}_seat_${seatCounter++}`,
         gang: opts.gang,
         x: sw.x,
         z: sw.z,
+        baseY,
         seatY,
         yaw,
         standX,
@@ -2673,7 +2717,13 @@ export function buildAtlantaMap(
       normalScale: new THREE.Vector2(0.35, 0.35),
     });
     const kitchenTileMat = stainedTileFloorMat;
-    const muralMat = new THREE.MeshStandardMaterial({ map: opts.muralTex, roughness: 0.82 });
+    const muralMat = new THREE.MeshStandardMaterial({
+      map: opts.muralTex,
+      roughness: 0.82,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
     const dirtyTrimMat = new THREE.MeshStandardMaterial({
       color: 0xc9c3b6,
       roughness: 0.84,
@@ -2812,7 +2862,7 @@ export function buildAtlantaMap(
         addBarredWindowLocal(fixedX, winBot + winH / 2, wc, winW, winH, false, interiorSign, false);
       }
 
-      const inX = fixedX + interiorSign * (t / 2 + 0.016);
+      const inX = fixedX + interiorSign * (t / 2 + 0.028);
       const addPaperZ = (cz: number, cy: number, pw: number, ph: number) => {
         const p = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), interiorWallMat);
         p.position.set(inX, cy, cz);
@@ -2854,7 +2904,7 @@ export function buildAtlantaMap(
         { x0: -halfX, x1: -doorW / 2, wc: winCenters[0], curtains: false },
         { x0: doorW / 2, x1: halfX, wc: winCenters[1], curtains: curtainsOnRight },
       ];
-      const inZ = fixedZ + interiorSign * (t / 2 + 0.016);
+      const inZ = fixedZ + interiorSign * (t / 2 + 0.028);
       const extZ = fixedZ - interiorSign * (t / 2 + 0.035);
       const addPaperX = (cx: number, cy: number, pw: number, ph: number) => {
         const p = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), interiorWallMat);
@@ -2899,8 +2949,8 @@ export function buildAtlantaMap(
       j2.position.x = doorW / 2;
       const header = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.36, 0.18, t + 0.14), frameM);
       header.position.set(0, doorH + 0.06, fixedZ);
-      const thresh = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.04, 0.54), darkWoodMat);
-      thresh.position.set(0, 0.21, fixedZ);
+      const thresh = new THREE.Mesh(new THREE.BoxGeometry(doorW, 0.036, 0.54), darkWoodMat);
+      thresh.position.set(0, 0.26, fixedZ);
       compoundGroup.add(j1, j2, header, thresh);
     };
 
@@ -2974,8 +3024,8 @@ export function buildAtlantaMap(
         ? stainedTileFloorMat
         : interiorWoodFloorMat;
 
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(spanX - 0.1, 0.2, spanZ - 0.1), floorMat);
-    floor.position.set(0, 0.1, 0);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(spanX - 0.1, 0.22, spanZ - 0.1), floorMat);
+    floor.position.set(0, 0.13, 0);
     floor.receiveShadow = true;
     compoundGroup.add(floor);
     raycastMeshes.push(floor);
@@ -2992,17 +3042,18 @@ export function buildAtlantaMap(
 
     if (opts.gang === 'eastside') {
       // 4TH STREET PIRUS HQ: Flat Brick Projects Parapet Crown + Rooftop Slatted Wooden Water Tower!
-      for (const [px, pz, pw, pd] of [
-        [0, halfZ + 0.08, spanX + 0.4, 0.38],
-        [0, -halfZ - 0.08, spanX + 0.4, 0.38],
-        [-halfX - 0.08, 0, 0.38, spanZ + 0.4],
-        [halfX + 0.08, 0, 0.38, spanZ + 0.4],
-      ]) {
+      const parapetSpecs: [number, number, number, number, number, number][] = [
+        [0, halfZ + 0.08, spanX + 0.4, 0.38, spanX + 0.52, 0.50],
+        [0, -halfZ - 0.08, spanX + 0.4, 0.38, spanX + 0.52, 0.50],
+        [-halfX - 0.08, 0, 0.38, spanZ - 0.22, 0.50, spanZ - 0.34],
+        [halfX + 0.08, 0, 0.38, spanZ - 0.22, 0.50, spanZ - 0.34],
+      ];
+      for (const [px, pz, pw, pd, cw, cd] of parapetSpecs) {
         const para = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.95, pd), exteriorMat);
         para.position.set(px, h + 0.65, pz);
         para.castShadow = true;
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.12, 0.14, pd + 0.12), trimConcreteMat);
-        cap.position.set(px, h + 1.18, pz);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.14, cd), trimConcreteMat);
+        cap.position.set(px, h + 1.195, pz);
         compoundGroup.add(para, cap);
       }
       const wtGroup = new THREE.Group();
@@ -3021,11 +3072,11 @@ export function buildAtlantaMap(
       compoundGroup.add(wtGroup);
     } else if (opts.gang === 'westend') {
       // GRAPE STREET CRIPS HQ: Weathered Grove St. Bungalow / Hipped Roof + Scuffed Fascia!
-      const fascia = new THREE.Mesh(new THREE.BoxGeometry(spanX + 1.35, 0.28, spanZ + 1.35), dirtyTrimMat);
-      fascia.position.set(0, h + 0.18, 0);
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(spanX + 1.35, 0.24, spanZ + 1.35), dirtyTrimMat);
+      fascia.position.set(0, h + 0.14, 0);
       compoundGroup.add(fascia);
       const maxSpan = Math.max(spanX, spanZ);
-      const roofPitch = new THREE.Mesh(new THREE.ConeGeometry(maxSpan * 0.78, 3.15, 4), shingleRoofMat);
+      const roofPitch = new THREE.Mesh(new THREE.ConeGeometry(maxSpan * 0.72, 3.15, 4), shingleRoofMat);
       roofPitch.rotation.y = Math.PI / 4;
       roofPitch.scale.set(spanX / maxSpan, 1, spanZ / maxSpan);
       roofPitch.position.set(0, h + 1.82, 0);
@@ -3055,8 +3106,8 @@ export function buildAtlantaMap(
       compoundGroup.add(vaultMesh);
       const skyMat = new THREE.MeshBasicMaterial({ color: 0xbef264 });
       for (const sz of [-5.2, 5.2]) {
-        const sky = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.14, 2.2), skyMat);
-        sky.position.set(0, h - 0.06, sz);
+        const sky = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.10, 2.2), skyMat);
+        sky.position.set(0, h - 0.11, sz);
         compoundGroup.add(sky);
       }
       for (const tz of [-7.5, -2.5, 2.5, 7.5]) {
@@ -3101,7 +3152,11 @@ export function buildAtlantaMap(
     extShutter.castShadow = true;
     const shutterFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.92, 3.82), wroughtIronBarMat);
     shutterFrame.position.set(-halfX - 0.02, 1.54, 0);
-    compoundGroup.add(shutterFrame, extShutter);
+    // Artifact Detail (image_8583684e.png): Driveway Garage-Mounted Basketball Hoop above roll-up shutter!
+    const garageHoop = buildGarageBasketballHoop();
+    garageHoop.position.set(-halfX - 0.08, 3.45, 0);
+    garageHoop.rotation.y = -Math.PI / 2;
+    compoundGroup.add(shutterFrame, extShutter, garageHoop);
 
     // Exterior weathered gang mural & wall grime decals on opposite side wall
     const extMural = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 1.95), muralMat);
@@ -3198,7 +3253,7 @@ export function buildAtlantaMap(
     // Scattered porch dirt stain & upturned crate
     const porchGrime = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.8), floorGrimeDecalMat);
     porchGrime.rotation.x = -Math.PI / 2;
-    porchGrime.position.set(-0.3, 0.22, 1.15);
+    porchGrime.position.set(-0.3, 0.228, 1.15);
     const milkCrate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.34, 0.4), sodaBlueMat);
     milkCrate.position.set(-porchW * 0.34, 0.38, 1.45);
     milkCrate.rotation.y = 0.32;
@@ -3218,7 +3273,7 @@ export function buildAtlantaMap(
       embers.position.set(drumX, 0.98, 1.65);
       const ashSpot = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), floorGrimeDecalMat);
       ashSpot.rotation.x = -Math.PI / 2;
-      ashSpot.position.set(drumX, 0.04, 1.65);
+      ashSpot.position.set(drumX, 0.188, 1.65);
       porchGroup.add(drum, embers, ashSpot);
     }
     if (opts.gang === 'westend') {
@@ -3263,6 +3318,18 @@ export function buildAtlantaMap(
     scene.add(dogRig.group);
     hoodDogs.push({ rig: dogRig, phase: dogSeed * 0.7, baseHeadY: dogRig.head.rotation.y });
 
+    // Curbside mailbox w/ red flag + twin wheeled trash bins outside hideout driveway + matte Crowned Skull alley shutter mural
+    const curbSet = buildCurbsideMailboxAndBins();
+    const curbPos = toWorldXZ(-porchW * 0.54 - 1.25, halfZ + 2.35);
+    curbSet.position.set(curbPos.x, 0.14, curbPos.z);
+    curbSet.rotation.y = frontRotY;
+    scene.add(curbSet);
+
+    const alleyShutter = buildAlleyShutterMural(textures.crownedSkullShutterTex);
+    alleyShutter.position.set(halfX + 0.04, 0.2, -1.6);
+    alleyShutter.rotation.y = Math.PI / 2;
+    compoundGroup.add(alleyShutter);
+
     // 5. INTERIOR LIGHTING (Warm gritty trap-house bulbs + gang mood fill)
     const lightTint =
       opts.gang === 'westend'
@@ -3279,7 +3346,7 @@ export function buildAtlantaMap(
     compoundGroup.add(frontLight, rearLight);
 
     const roomGroup = new THREE.Group();
-    roomGroup.position.set(0, 0.2, 0);
+    roomGroup.position.set(0, 0.245, 0);
     compoundGroup.add(roomGroup);
 
     // --- REUSABLE LIVED-IN / DIRTY TRAP HOUSE DETAIL HELPERS (Images 3, 5, 6!) ---
@@ -3380,6 +3447,18 @@ export function buildAtlantaMap(
       towel.position.set(counterX + sideSign * 0.46, 0.64, zCenter + 2.25);
       const skillet = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.06, 12), wroughtIronBarMat);
       skillet.position.set(counterX, 0.94, zCenter + 2.15);
+      // Artifact Detail (image_315b7d26.png): Frosted matte glass cooking beaker resting on front stove burner
+      const beakerMat = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.78,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.48,
+        envMapIntensity: 0.03,
+      });
+      const beaker = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.17, 12), beakerMat);
+      beaker.position.set(counterX + sideSign * 0.14, 1.0, zCenter + 2.48);
+      roomGroup.add(beaker);
       // Wall-mounted metal utensil rack
       const rackBar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.72), stainlessMat);
       rackBar.position.set(wallX + sideSign * 0.06, 1.65, zCenter + 1.05);
@@ -3451,15 +3530,19 @@ export function buildAtlantaMap(
       crate2.position.set(tx - 0.88, 1.0, tz + 0.22);
       crate2.rotation.y = -0.1;
 
-      // Iconic Red/White Checkered "PIZZA OVEN FRESH" Box with propped-ajar lid (Image 6!)
+      // Iconic Red/White Checkered "PIZZA OVEN FRESH" Box with propped-ajar lid & 3D slices inside
       const pizzaMats = [cardboardMat, cardboardMat, pizzaBoxMat, cardboardMat, cardboardMat, cardboardMat];
       const pizzaBase = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.055, 0.52), cardboardMat);
       pizzaBase.position.set(tx + 0.22, 0.89, tz - 0.18);
       const pizzaLid = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.022, 0.53), pizzaMats);
-      pizzaLid.position.set(tx + 0.22, 0.945, tz - 0.21);
-      pizzaLid.rotation.set(-0.14, 0.12, 0);
+      pizzaLid.position.set(tx + 0.22, 0.96, tz - 0.23);
+      pizzaLid.rotation.set(-0.22, 0.12, 0);
+      const pizzaCheeseMat = new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.02 });
+      const pizzaPie = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.016, 10, 1, false, 0, Math.PI * 1.45), pizzaCheeseMat);
+      pizzaPie.position.set(tx + 0.22, 0.922, tz - 0.18);
+      roomGroup.add(pizzaPie);
 
-      // Wrapped bricks & foil zip-baggies (Image 6!)
+      // Wrapped bricks & foil zip-baggies
       const brick1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.18), brickPackMat);
       brick1.position.set(tx - 0.32, 0.92, tz - 0.22);
       brick1.rotation.y = 0.25;
@@ -3470,7 +3553,7 @@ export function buildAtlantaMap(
       baggie.position.set(tx - 0.48, 0.88, tz + 0.06);
       baggie.rotation.y = 0.42;
 
-      // Styrofoam Double-Cup with Purple Lean + Syrup Bottle + Crumpled Gang Bandana (Image 6!)
+      // Styrofoam Double-Cup with Purple Lean + Syrup Bottle + Crumpled Gang Bandana
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.044, 0.16, 10), styroMat);
       cup.position.set(tx + 0.14, 0.94, tz + 0.32);
       const leanFill = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.015, 10), leanMat);
@@ -3483,9 +3566,18 @@ export function buildAtlantaMap(
       bandanaCloth.position.set(tx + 0.72, 0.89, tz - 0.24);
       bandanaCloth.rotation.y = 0.35;
 
-      // Overflowing Ashtray with Cigarette Butts + Blue Lighter + Wispy Smoke Puff (Image 6!)
+      // Overflowing Ashtray with 3D Cigarette Butts + Blue Lighter + Wispy Smoke Puff
       const ashTray = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.088, 0.038, 12), ashTrayMat);
       ashTray.position.set(tx + 0.44, 0.885, tz + 0.3);
+      const buttPaperMat = new THREE.MeshStandardMaterial({ color: 0xe7dfd1, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.01 });
+      const buttFilterMat = new THREE.MeshStandardMaterial({ color: 0xc27b38, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.01 });
+      for (let bi = 0; bi < 4; bi++) {
+        const ang = bi * 1.45 + 0.3;
+        const butt = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.048, 6), bi % 2 === 0 ? buttPaperMat : buttFilterMat);
+        butt.position.set(tx + 0.44 + Math.cos(ang) * 0.042, 0.908, tz + 0.3 + Math.sin(ang) * 0.042);
+        butt.rotation.set(Math.PI / 2 - 0.22, ang, 0.2);
+        roomGroup.add(butt);
+      }
       const lighter = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.016, 0.075), sodaBlueMat);
       lighter.position.set(tx + 0.29, 0.875, tz + 0.36);
       lighter.rotation.y = 0.4;
@@ -3521,6 +3613,18 @@ export function buildAtlantaMap(
         cashStack,
         cashStack2
       );
+      // Hard Glock Pistol Case + 2 Clear ETS Mags w/ Brass Rounds on Stash Table
+      const glockCaseSet = buildGlockCaseAndClearMags(GANGS[opts.gang].primaryColor);
+      glockCaseSet.position.set(tx + 0.78, 0.87, tz + 0.24);
+      glockCaseSet.rotation.y = -0.35;
+      roomGroup.add(glockCaseSet);
+
+      // Oak-Framed Procedural Atlanta Zone 6 Tactical Turf Warboard w/ 3D Push-Pins
+      const warboard = buildTacticalWarboard(textures.tacticalWarboardTex, 1.85, 1.38);
+      warboard.position.set(rackWallX + rackSideSign * 0.1, 2.05, tz - 1.95);
+      warboard.rotation.y = rackSideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      roomGroup.add(warboard);
+
       addLocalBox(tx, 0.5, tz, 3.05, 0.96, 1.3, lightWoodTableMat, true, false);
       addFloorGrimePatch(tx, tz + 0.9, 2.8, 1.9, 0.2);
 
@@ -3576,11 +3680,15 @@ export function buildAtlantaMap(
       buildInteriorPartition(true, 0.0, -innerHalfX, -1.97, [-4.9], 2.1, intDoorH, 1);
       buildInteriorPartition(true, 0.0, 1.97, innerHalfX, [4.9], 2.1, intDoorH, 1);
 
-      // Image 3 Hallway: Bare hanging bulbs, torn crooked rug, loose boards, leaning BMX, trash bag & exposed torn wall studs!
+      // Hallway: Bare hanging bulbs, torn crooked rug, loose boards, leaning BMX, trash bag & 3D exposed torn wall studs
       addHallwayDebris(0, innerHalfZ - 0.8, -innerHalfZ + 0.8);
       addTrashBagCluster(roomGroup, 1.28, 0, innerHalfZ - 1.15, 1, false);
       addWallDamagePatch(-1.7, 1.75, 1.2, 2.2, 2.3, Math.PI / 2);
       addWallDamagePatch(1.7, 1.65, -1.5, 1.8, 2.0, -Math.PI / 2);
+      const piruWallStuds = buildExposedWallStudFrame();
+      piruWallStuds.position.set(-1.74, 1.48, -0.5);
+      piruWallStuds.rotation.y = Math.PI / 2;
+      roomGroup.add(piruWallStuds);
       const bmx = buildBmxBike(0x9e1b1b);
       bmx.position.set(-1.25, 0, 1.0);
       bmx.rotation.set(0, 0.16, -0.14);
@@ -3628,8 +3736,8 @@ export function buildAtlantaMap(
       // Front-Right: Gritty Image 5 Trap Kitchen & Dining
       const rxC = (1.97 + innerHalfX) / 2;
       addBareCeilingBulb(rxC, 4.2);
-      const kPad = new THREE.Mesh(new THREE.BoxGeometry(innerHalfX - 2.3, 0.014, innerHalfZ - 0.5), kitchenTileMat);
-      kPad.position.set(rxC, 0.007, innerHalfZ / 2);
+      const kPad = new THREE.Mesh(new THREE.BoxGeometry(innerHalfX - 2.3, 0.028, innerHalfZ - 0.5), kitchenTileMat);
+      kPad.position.set(rxC, 0.016, innerHalfZ / 2);
       const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 2.05, 0.9), fridgeMat);
       fridge.position.set(innerHalfX - 0.55, 1.03, 1.3);
       const cab = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.88, 3.1), sageCabinetMat);
@@ -3693,8 +3801,8 @@ export function buildAtlantaMap(
       buildInteriorPartition(true, -2.2, 2.62, innerHalfX, [5.8], 2.2, intDoorH, 1, vintageWallpaperMat);
 
       // Rear hallway vintage wood plank patch + Image 3 hallway debris + torn plaster walls
-      const rearWoodFloor = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.016, innerHalfZ + 2.4), interiorWoodFloorMat);
-      rearWoodFloor.position.set(0, 0.008, (-innerHalfZ + 2.4) / 2);
+      const rearWoodFloor = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.028, innerHalfZ + 2.4), interiorWoodFloorMat);
+      rearWoodFloor.position.set(0, 0.016, (-innerHalfZ + 2.4) / 2);
       roomGroup.add(rearWoodFloor);
       addHallwayDebris(0, 2.8, -innerHalfZ + 1.0);
       addWallDamagePatch(-2.34, 1.85, 1.6, 1.9, 2.1, Math.PI / 2);
@@ -3791,12 +3899,15 @@ export function buildAtlantaMap(
         metalness: 0.01,
         normalMap: textures.fabricNormal,
         normalScale: new THREE.Vector2(0.95, 0.95),
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const stuGoldMat = new THREE.MeshStandardMaterial({ color: 0xd4a438, roughness: 0.34, metalness: 0.72 });
       const stuPlatinumMat = new THREE.MeshStandardMaterial({ color: 0xd4d8df, roughness: 0.28, metalness: 0.78 });
       const stuWooferMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.68, metalness: 0.08 });
       const stuRecGlowMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
-      const stuPurpleLedMat = new THREE.MeshBasicMaterial({ color: 0xa855f7 });
+      const stuPurpleLedMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
       const stuGreenLedMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
       const stuCyanLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
@@ -3810,10 +3921,10 @@ export function buildAtlantaMap(
         dCtx.fillRect(0, 0, 256, 128);
         dCtx.fillStyle = '#1b1f2e';
         dCtx.fillRect(0, 0, 256, 16);
-        dCtx.fillStyle = '#a855f7';
+        dCtx.fillStyle = '#60a5fa';
         dCtx.font = 'bold 10px monospace';
-        dCtx.fillText('GRAPE ST. STUDIO  142 BPM  REC ●', 8, 12);
-        const trackColors = ['#a855f7', '#22c55e', '#38bdf8', '#f59e0b', '#ec4899'];
+        dCtx.fillText('WESTSIDE 4PF STU  142 BPM  REC ●', 8, 12);
+        const trackColors = ['#3b82f6', '#22c55e', '#38bdf8', '#facc15', '#ef4444'];
         for (let tIdx = 0; tIdx < 5; tIdx++) {
           const ty = 22 + tIdx * 20;
           dCtx.fillStyle = '#151926';
@@ -3931,8 +4042,8 @@ export function buildAtlantaMap(
       // Booth raised acoustic platform floor + interior dark carpet
       const boothFloor = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.07, 2.62), stuDarkWoodMat);
       boothFloor.position.set(boothCenterX, 0.035, boothCenterZ);
-      const boothPad = new THREE.Mesh(new THREE.BoxGeometry(3.02, 0.02, 2.42), stuCarpetMat);
-      boothPad.position.set(boothCenterX, 0.075, boothCenterZ);
+      const boothPad = new THREE.Mesh(new THREE.BoxGeometry(3.02, 0.026, 2.42), stuCarpetMat);
+      boothPad.position.set(boothCenterX, 0.085, boothCenterZ);
       roomGroup.add(boothFloor, boothPad);
 
       // Booth Right Wall (faces mixing console at x = boothRightX): low knee wall + framed glass observation window + header!
@@ -4424,20 +4535,25 @@ export function buildAtlantaMap(
       heavyBag.position.set(bagX, 1.55, bagZ);
       heavyBag.castShadow = true;
       roomGroup.add(chain, heavyBag);
+      // Exposed timber studs & wall toggle switch in Hoover bunker hallway
+      const hooverWallStuds = buildExposedWallStudFrame();
+      hooverWallStuds.position.set(-2.08, 1.48, 2.2);
+      hooverWallStuds.rotation.y = Math.PI / 2;
+      roomGroup.add(hooverWallStuds);
 
       const dbRack = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.82, 2.6), wroughtIronBarMat);
       dbRack.position.set(-innerHalfX + 0.45, 0.41, 4.8);
       const gymMirror = new THREE.Mesh(
         new THREE.BoxGeometry(0.06, 1.85, 3.6),
-        new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.86, roughness: 0.18 })
+        new THREE.MeshStandardMaterial({ color: 0x8a929e, metalness: 0.16, roughness: 0.72, envMapIntensity: 0.04 })
       );
       gymMirror.position.set(-innerHalfX + 0.06, 1.92, 4.8);
       roomGroup.add(dbRack, gymMirror);
 
       // Front-Right: Dirty Bunker Kitchen (Image 5 clutter!) & Strategy Dice Table (checkered pizza box & ashtray!)
       addBareCeilingBulb(rxC, 4.6);
-      const kPad = new THREE.Mesh(new THREE.BoxGeometry(innerHalfX - 2.6, 0.014, innerHalfZ - 0.5), kitchenTileMat);
-      kPad.position.set(rxC, 0.007, innerHalfZ / 2);
+      const kPad = new THREE.Mesh(new THREE.BoxGeometry(innerHalfX - 2.6, 0.028, innerHalfZ - 0.5), kitchenTileMat);
+      kPad.position.set(rxC, 0.016, innerHalfZ / 2);
       const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 2.05, 0.9), fridgeMat);
       fridge.position.set(innerHalfX - 0.55, 1.03, 1.4);
       const cab = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.88, 3.2), sageCabinetMat);
@@ -4539,14 +4655,15 @@ export function buildAtlantaMap(
       const cWorld = toWorldXZ(cx, cz);
       coverSpots.push({ x: cWorld.x, z: cWorld.z, gangBias: opts.gang, role: 'block' });
     }
+    activeBuildBaseY = null;
   };
 
   // Build all 4 Distinct Gang Hideout Compounds (Unique sizes, silhouettes, layouts & signature rooms — zero overlaps!)
   addGangHideout({
     id: 'hideout_eastside',
     gang: 'eastside',
-    name: '4th Street Pirus HQ',
-    subtitle: 'Fortified Brick Projects Crib · 25% Crew Discount',
+    name: 'Zone 6 4L HQ',
+    subtitle: 'Bouldercrest Brick Projects Crib · 25% Crew Discount',
     x: -95.5,
     z: -44.2,
     w: 19,
@@ -4561,8 +4678,8 @@ export function buildAtlantaMap(
   addGangHideout({
     id: 'hideout_westend',
     gang: 'westend',
-    name: 'Grape Street Crips HQ',
-    subtitle: 'Bankhead Studio Villa · 25% Crew Discount',
+    name: 'Westside 4PF Studio Crib',
+    subtitle: 'Bankhead Recording Villa · 25% Crew Discount',
     x: 94.5,
     z: 44.2,
     w: 25,
@@ -4577,8 +4694,8 @@ export function buildAtlantaMap(
   addGangHideout({
     id: 'hideout_edgewood',
     gang: 'edgewood',
-    name: 'ATL Slime Loft HQ',
-    subtitle: 'High-Bay Garage Warehouse · 25% Crew Discount',
+    name: 'YSL Slime Loft HQ',
+    subtitle: 'Zone 3 High-Bay Warehouse · 25% Crew Discount',
     x: 50.5,
     z: -136,
     w: 24,
@@ -4593,8 +4710,8 @@ export function buildAtlantaMap(
   addGangHideout({
     id: 'hideout_oldnatl',
     gang: 'oldnatl',
-    name: 'Hoover 30s Trap HQ',
-    subtitle: 'Concrete Bunker & Gym Crib · 25% Crew Discount',
+    name: 'Southside 85s Bunker HQ',
+    subtitle: 'Old Nat’l Concrete Bunker & Gym · 25% Crew Discount',
     x: -50.5,
     z: 136,
     w: 22,
@@ -4790,6 +4907,7 @@ export function buildAtlantaMap(
     gang?: GangId;
   }) => {
     const accentHex = SHOP_TYPE_META[opts.shopType].accentHex;
+    activeBuildBaseY = getCityElevation(opts.x, opts.z);
     const accentColor = parseInt(accentHex.replace('#', ''), 16);
     const t = 0.44;
     const doorW = 3.2;
@@ -4845,9 +4963,16 @@ export function buildAtlantaMap(
         : -Math.PI / 2;
 
     const shopGroup = new THREE.Group();
-    shopGroup.position.set(opts.x, 0, opts.z);
+    shopGroup.position.set(opts.x, activeBuildBaseY, opts.z);
     shopGroup.rotation.y = rotY;
+    shopGroup.userData.terrainConformed = true;
     scene.add(shopGroup);
+
+    // Exact-footprint recessed stone foundation base sitting strictly beneath shop floor slab
+    const shopPlinth = new THREE.Mesh(new THREE.BoxGeometry(spanX - 0.14, 1.35, spanZ - 0.14), plinthMat);
+    shopPlinth.position.set(0, -0.68, 0);
+    shopPlinth.receiveShadow = true;
+    shopGroup.add(shopPlinth);
 
     const addLocalCollider = (
       lx: number,
@@ -4888,7 +5013,7 @@ export function buildAtlantaMap(
 
     // 1. Floor slab, finished ceiling & SCULPTED NON-BOXY ARCHITECTURAL ROOF & CORNICE!
     const floor = new THREE.Mesh(new THREE.BoxGeometry(spanX - 0.1, 0.22, spanZ - 0.1), floorMat);
-    floor.position.set(0, 0.11, 0);
+    floor.position.set(0, 0.13, 0);
     floor.receiveShadow = true;
     shopGroup.add(floor);
 
@@ -5171,55 +5296,58 @@ export function buildAtlantaMap(
         shopGroup.add(cooler, glow, handle);
       }
     } else if (opts.shopType === 'wings') {
-      const menuBoard = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.25, 0.14), shopWarmGlowMat);
+      const menuBoard = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.2, 0.14), shopWarmGlowMat);
       menuBoard.position.set(0, 2.75, -spanZ / 2 + 0.62);
       shopGroup.add(menuBoard);
 
-      // Left Dining Section: Chrome-Pedestal Diner Tables + Rounded Padded Red Vinyl Booths
-      const boothMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.58 });
-      const tableMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.42 });
-      for (const bz of [-1.2, 2.6]) {
-        const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.34, 0.76, 12), stainlessMat);
-        ped.position.set(-8.0, 0.38, bz);
-        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.08, 18), tableMat);
-        top.scale.set(1.22, 1, 0.72);
-        top.position.set(-8.0, 0.8, bz);
+      // Left Dining Section: Chrome-Pedestal Diner Tables + Rounded Padded Red Vinyl Booths (fit inside spanX/spanZ)
+      const boothMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.66 });
+      const tableMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.54 });
+      const boothX = -spanX / 2 + 1.65;
+      for (const bz of [-0.7, 2.3]) {
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, 0.76, 12), stainlessMat);
+        ped.position.set(boothX, 0.38, bz);
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.08, 18), tableMat);
+        top.scale.set(1.18, 1, 0.68);
+        top.position.set(boothX, 0.8, bz);
         shopGroup.add(ped, top);
-        addLocalCollider(-8.0, 0.45, bz, 1.9, 0.88, 1.15, top);
-        for (const s of [-0.95, 0.95]) {
-          const bench = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.52, 0.54), boothMat);
-          bench.position.set(-8.0, 0.36, bz + s);
-          const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.85, 10), boothMat);
+        addLocalCollider(boothX, 0.45, bz, 1.75, 0.88, 1.05, top);
+        for (const s of [-0.85, 0.85]) {
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.52, 0.5), boothMat);
+          bench.position.set(boothX, 0.36, bz + s);
+          const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.7, 10), boothMat);
           bolster.rotation.z = Math.PI / 2;
-          bolster.position.set(-8.0, 0.88, bz + s * 1.18);
+          bolster.position.set(boothX, 0.86, bz + s * 1.16);
           shopGroup.add(bench, bolster);
         }
       }
 
-      // Right Cutz Barbershop Section: Sculpted Hydraulic Swivel Chairs + Rounded Mirrors + Domed Barber Pole!
-      const chairLeather = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.48 });
-      const mirrorGlass = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.9, roughness: 0.1 });
-      for (const bx of [5.4, 8.6]) {
-        const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.08, 20), mirrorGlass);
-        mirror.rotation.x = Math.PI / 2;
-        mirror.scale.set(1, 1, 1.2);
-        mirror.position.set(bx, 2.05, -spanZ / 2 + 0.54);
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.52), counterMat);
-        shelf.position.set(bx, 1.05, -spanZ / 2 + 0.78);
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.14, 14), stainlessMat);
-        base.position.set(bx, 0.28, -spanZ / 2 + 2.4);
+      // Right Cutz Barbershop Section: Mounted along right wall with hydraulic swivel chairs & rounded mirrors
+      const chairLeather = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.58 });
+      const mirrorGlass = new THREE.MeshStandardMaterial({ color: 0x9fb0c4, metalness: 0.25, roughness: 0.42 });
+      const barberWallX = spanX / 2 - 0.54;
+      for (const bz of [-0.7, 2.2]) {
+        const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.08, 20), mirrorGlass);
+        mirror.rotation.z = Math.PI / 2;
+        mirror.scale.set(1.18, 1, 1);
+        mirror.position.set(barberWallX, 2.05, bz);
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.12, 1.65), counterMat);
+        shelf.position.set(barberWallX - 0.24, 1.05, bz);
+        const chairX = barberWallX - 1.55;
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.14, 14), stainlessMat);
+        base.position.set(chairX, 0.28, bz);
         const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.55, 10), stainlessMat);
-        ped.position.set(bx, 0.58, -spanZ / 2 + 2.4);
-        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.4, 0.16, 14), chairLeather);
-        seat.position.set(bx, 0.86, -spanZ / 2 + 2.4);
-        const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.42, 6, 10), chairLeather);
-        back.scale.set(1.25, 1, 0.45);
-        back.position.set(bx, 1.32, -spanZ / 2 + 2.74);
+        ped.position.set(chairX, 0.58, bz);
+        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.38, 0.16, 14), chairLeather);
+        seat.position.set(chairX, 0.86, bz);
+        const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.4, 6, 10), chairLeather);
+        back.scale.set(0.45, 1, 1.2);
+        back.position.set(chairX - 0.34, 1.32, bz);
         shopGroup.add(mirror, shelf, base, ped, seat, back);
       }
       const bPole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.14, 0.14, 1.45, 14),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x3b82f6, emissiveIntensity: 0.25, roughness: 0.3 })
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x3b82f6, emissiveIntensity: 0.22, roughness: 0.52 })
       );
       bPole.position.set(doorW / 2 + 0.65, 2.15, spanZ / 2 + 0.24);
       const bCap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), stainlessMat);
@@ -5313,6 +5441,14 @@ export function buildAtlantaMap(
           shopGroup.add(topCrate);
         }
       }
+      // Underground Armory: 3D Glock Case + Clear ETS Mags + Procedural Zone 6 Tactical Warboard
+      const armoryCase = buildGlockCaseAndClearMags(0x2563eb);
+      armoryCase.position.set(-spanX / 2 + 1.22, 0.94, 0.25);
+      armoryCase.rotation.y = 0.42;
+      const armoryWarboard = buildTacticalWarboard(textures.tacticalWarboardTex, 1.9, 1.38);
+      armoryWarboard.position.set(-spanX / 2 + 0.16, 2.38, 0.55);
+      armoryWarboard.rotation.y = Math.PI / 2;
+      shopGroup.add(armoryCase, armoryWarboard);
     } else if (opts.shopType === 'clinic') {
       const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.22, 0.12), shopClinicCrossMat);
       crossV.position.set(0, 2.55, -spanZ / 2 + 0.6);
@@ -5372,6 +5508,7 @@ export function buildAtlantaMap(
     });
 
     minimapBuildings.push({ x: opts.x, z: opts.z, w: opts.w, d: opts.d, gang: opts.gang });
+    activeBuildBaseY = null;
   };
 
   // Build all 5 Enterable Walkable Commercial Shops across Downtown & Neighborhoods!
@@ -5399,12 +5536,12 @@ export function buildAtlantaMap(
     signTitle: 'ATL WINGS & CUTZ',
     signSub: 'LEMON PEPPER WINGS · FRESH FADES',
     shopType: 'wings',
-    x: 0,
+    x: -17.5,
     z: -80,
-    w: 24,
+    w: 11,
     d: 14,
     h: 6.6,
-    doorFace: 'south',
+    doorFace: 'east',
     facade: 'concrete',
   });
 
@@ -5477,6 +5614,7 @@ export function buildAtlantaMap(
     inst.castShadow = castShadow;
     inst.receiveShadow = receiveShadow;
     inst.computeBoundingSphere();
+    inst.userData.terrainConformed = true;
     scene.add(inst);
   };
 
@@ -5532,11 +5670,11 @@ export function buildAtlantaMap(
   addCutWall(26, -99, 14, 0.6, false);
   addCutWall(-28, 99, 14, 0.6, false);
   addCutWall(28, 99, 14, 0.6, false);
-  // Outer neighborhood backyard fences (kept strictly off boulevards!)
+  // Outer neighborhood backyard fences (strictly inside rear alleys — zero bus-stop or road overlap!)
   addCutWall(-162, -48, 0.6, 14, true);
   addCutWall(162, 48, 0.6, 14, true);
-  addCutWall(-44, -124, 14, 0.6, false);
-  addCutWall(44, 124, 14, 0.6, false);
+  addCutWall(-42, -138, 12, 0.6, false);
+  addCutWall(42, 138, 12, 0.6, false);
 
   // --- 4. PARKED URBAN VEHICLES, SAINTS ROW 2 CUSTOM UNDERGLOW GANG SUVs & APD CRUISERS ---
   const vehicleSpecs: {
@@ -5550,46 +5688,48 @@ export function buildAtlantaMap(
     goldTrim?: boolean;
     underglowColor?: number;
   }[] = [
-    // Bouldercrest / Brotherhood 4L (Crimson Red + Gold Trim + Red Underglow) — parked cleanly along curbs or on lot pads!
-    { x: -88, z: -6.2, rotY: Math.PI / 2, color: 0x7f1218, style: 'charger', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
-    { x: -88, z: 6.2, rotY: -Math.PI / 2, color: 0x6b1016, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
-    { x: -56, z: -6.2, rotY: Math.PI / 2, color: 0x5c181d, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xdc2626 },
-    { x: -50, z: 6.2, rotY: -Math.PI / 2, color: 0x3b3d42, style: 'charger', gangBias: 'eastside' },
-    { x: -24, z: -6.2, rotY: Math.PI / 2, color: 0x1e2026, style: 'charger', gangBias: 'eastside' },
-    { x: -18, y: 0.16, z: 32, rotY: -0.22, color: 0x262930, style: 'suv', gangBias: 'eastside' },
-    { x: -46, z: -65.2, rotY: Math.PI / 2, color: 0x363940, style: 'charger', gangBias: 'eastside' },
+    // Bouldercrest / Brotherhood 4L (Crimson Red + Gold Trim + Red Underglow) — parked cleanly on traffic-free curbs!
+    { x: -88, z: -6.0, rotY: Math.PI / 2, color: 0x7f1218, style: 'charger', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
+    { x: -56, z: -6.0, rotY: Math.PI / 2, color: 0x5c181d, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xdc2626 },
+    { x: -24, z: -6.0, rotY: Math.PI / 2, color: 0x1e2026, style: 'charger', gangBias: 'eastside' },
+    { x: -46, z: -58.6, rotY: -Math.PI / 2, color: 0x363940, style: 'charger', gangBias: 'eastside' },
+    { x: -96, z: -58.6, rotY: -Math.PI / 2, color: 0x6b1016, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
+    { x: -68.8, z: -26, rotY: 0, color: 0x3b3d42, style: 'charger', gangBias: 'eastside' },
+    { x: -68.8, z: 26, rotY: 0, color: 0x6b1016, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
+    { x: -46, z: 58.6, rotY: Math.PI / 2, color: 0x4c1d21, style: 'charger', gangBias: 'eastside' },
+    { x: -92, z: 65.2, rotY: -Math.PI / 2, color: 0x7f1218, style: 'suv', gangBias: 'eastside', underglowColor: 0xef4444 },
 
-    // Central Peachtree Avenue Curb Parking & APD Cruisers (strictly clear of intersections, Archway & Skybridge!)
-    { x: -7.8, z: -34, rotY: 0, color: 0x2c3038, style: 'charger' },
-    { x: 7.8, z: 34, rotY: Math.PI, color: 0x45484f, style: 'suv' },
-    { x: -7.8, z: 14.5, rotY: 0.06, color: 0x52565e, style: 'charger' },
-    { x: 7.8, z: -13.5, rotY: Math.PI - 0.05, color: 0x20232a, style: 'suv' },
-    { x: -7.8, z: -48, rotY: 0.05, color: 0x111622, style: 'apd_cruiser' },
-    { x: 7.8, z: 48, rotY: Math.PI - 0.05, color: 0x111622, style: 'apd_cruiser' },
+    // Central Peachtree Avenue West Curb (Southbound) & North Peachtree APD Cruisers — 100% clear of Northbound lane & intersections!
+    { x: -7.8, z: -44, rotY: Math.PI, color: 0x2c3038, style: 'charger' },
+    { x: -7.8, z: -14.5, rotY: Math.PI, color: 0x20232a, style: 'suv' },
+    { x: -7.8, z: 14.5, rotY: Math.PI, color: 0x52565e, style: 'charger' },
+    { x: -7.8, z: 44, rotY: Math.PI, color: 0x45484f, style: 'suv' },
+    { x: -7.8, z: 88, rotY: Math.PI, color: 0x111622, style: 'apd_cruiser' },
+    { x: 7.8, z: -134, rotY: 0, color: 0x111622, style: 'apd_cruiser' },
 
-    // Grape St. & Bankhead / Grape Street Crips (Grape Purple + Purple Underglow)
-    { x: 88, z: 6.2, rotY: -Math.PI / 2, color: 0x4c1080, style: 'charger', gangBias: 'westend', goldTrim: true, underglowColor: 0xa855f7 },
-    { x: 88, z: -6.2, rotY: Math.PI / 2, color: 0x4a0e7a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0xa855f7 },
-    { x: 56, z: 6.2, rotY: -Math.PI / 2, color: 0x3f0c69, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x9333ea },
-    { x: 24, z: 6.2, rotY: -Math.PI / 2, color: 0x4c1080, style: 'charger', gangBias: 'westend', underglowColor: 0xa855f7 },
-    { x: 18, y: 0.16, z: -32, rotY: Math.PI - 0.18, color: 0x252830, style: 'suv', gangBias: 'westend' },
-    { x: 46, z: 65.2, rotY: -Math.PI / 2, color: 0x4a0e7a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0xa855f7 },
+    // Bankhead & West End / Westside 4PF (Royal Blue + Blue Underglow) — traffic-free curbs!
+    { x: 88, z: -6.0, rotY: Math.PI / 2, color: 0x1e3a8a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
+    { x: 56, z: -6.0, rotY: Math.PI / 2, color: 0x1d4ed8, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x2563eb },
+    { x: 24, z: -6.0, rotY: Math.PI / 2, color: 0x1e40af, style: 'charger', gangBias: 'westend', underglowColor: 0x3b82f6 },
+    { x: 75.2, z: 26, rotY: 0, color: 0x1e40af, style: 'charger', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
+    { x: 68.8, z: 42, rotY: Math.PI, color: 0x1e3a8a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
+    { x: 92, z: 65.2, rotY: -Math.PI / 2, color: 0x1e3a8a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
+    { x: 46, z: -58.6, rotY: -Math.PI / 2, color: 0x1e40af, style: 'charger', gangBias: 'westend', underglowColor: 0x3b82f6 },
 
-    // North Edgewood / ATL Slime & South Hoover 30s (parked cleanly off outer moving-traffic ring!)
-    { x: -16, y: 0.16, z: -124, rotY: Math.PI / 2, color: 0x14532d, style: 'charger', gangBias: 'edgewood', goldTrim: true, underglowColor: 0x22c55e },
-    { x: 18, y: 0.16, z: -124, rotY: -Math.PI / 2, color: 0x115e32, style: 'suv', gangBias: 'edgewood', goldTrim: true, underglowColor: 0x22c55e },
-    { x: -75.2, z: -134, rotY: 0, color: 0x166534, style: 'suv', gangBias: 'edgewood', underglowColor: 0x22c55e },
-    { x: 75.2, z: -134, rotY: Math.PI, color: 0x111622, style: 'apd_cruiser' },
-    { x: 16, y: 0.16, z: 124, rotY: -Math.PI / 2, color: 0x9a3412, style: 'charger', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xf97316 },
-    { x: -18, y: 0.16, z: 124, rotY: Math.PI / 2, color: 0x7c2d12, style: 'suv', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xf97316 },
-    { x: 75.2, z: 134, rotY: Math.PI, color: 0x9a3412, style: 'suv', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xea580c },
-    { x: -75.2, z: 134, rotY: 0, color: 0x2b2e34, style: 'charger', gangBias: 'oldnatl' },
+    // North Edgewood / YSL Slime & South Old Nat'l / Southside 85s (Outer North/South Avenue curbs beyond the loop)
+    { x: -7.8, z: -134, rotY: Math.PI, color: 0x14532d, style: 'charger', gangBias: 'edgewood', goldTrim: true, underglowColor: 0x22c55e },
+    { x: -75.2, z: -134, rotY: Math.PI, color: 0x166534, style: 'suv', gangBias: 'edgewood', underglowColor: 0x22c55e },
+    { x: 75.2, z: -134, rotY: 0, color: 0x115e32, style: 'suv', gangBias: 'edgewood', goldTrim: true, underglowColor: 0x22c55e },
+    { x: 7.8, z: 134, rotY: 0, color: 0x854d0e, style: 'charger', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xfacc15 },
+    { x: -7.8, z: 134, rotY: Math.PI, color: 0x713f12, style: 'suv', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xfacc15 },
+    { x: 75.2, z: 134, rotY: 0, color: 0x854d0e, style: 'suv', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xeab308 },
+    { x: -75.2, z: 134, rotY: Math.PI, color: 0x1f2228, style: 'charger', gangBias: 'oldnatl', goldTrim: true, underglowColor: 0xfacc15 },
 
-    // Far West Kirkwood & Far East West Lake Residential Driveway Rides (clear of outer traffic lanes!)
-    { x: -161, y: 0.16, z: -16, rotY: 0, color: 0x6b1016, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
-    { x: -161, y: 0.16, z: 42, rotY: -0.08, color: 0x4c1d21, style: 'charger', gangBias: 'eastside' },
-    { x: 161, y: 0.16, z: 16, rotY: Math.PI, color: 0x4a0e7a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0xa855f7 },
-    { x: 161, y: 0.16, z: -42, rotY: Math.PI + 0.08, color: 0x4a0e7a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0xa855f7 },
+    // Far West Kirkwood & Far East West Lake Curb Parking along MLK / Hollowell outer extensions
+    { x: -166, z: -5.8, rotY: Math.PI / 2, color: 0x6b1016, style: 'suv', gangBias: 'eastside', goldTrim: true, underglowColor: 0xef4444 },
+    { x: -166, z: 5.8, rotY: -Math.PI / 2, color: 0x4c1d21, style: 'charger', gangBias: 'eastside' },
+    { x: 166, z: -5.8, rotY: Math.PI / 2, color: 0x1e3a8a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
+    { x: 166, z: 5.8, rotY: -Math.PI / 2, color: 0x1e3a8a, style: 'suv', gangBias: 'westend', goldTrim: true, underglowColor: 0x3b82f6 },
   ];
 
   for (const v of vehicleSpecs) {
@@ -5627,11 +5767,9 @@ export function buildAtlantaMap(
   const dumpsterMat = new THREE.MeshStandardMaterial({ color: 0x203b2c, roughness: 0.78, metalness: 0.25, envMapIntensity: 0.45 });
   const lidMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.88 });
 
-  // Relocated cleanly onto sidewalk corners & alley mouths (zero overlap with crosswalks, medians, or traffic lanes!)
+  // Placed cleanly along alley mouths & construction shoulders (never blocking crosswalk ramps or mailboxes!)
   const barrierCoords: [number, number, number, number][] = [
-    [-14.5, -12.5, Math.PI / 4, 0.16], [14.5, 12.5, Math.PI / 4, 0.16],
-    [-14.5, 12.5, -Math.PI / 4, 0.16], [14.5, -12.5, -Math.PI / 4, 0.16],
-    [-40, -12.2, 0, 0.16], [40, 12.2, 0, 0.16],
+    [-40, -12.4, 0, 0.16], [40, 12.4, 0, 0.16],
     [-62.5, -20, Math.PI / 2, 0.16], [62.5, 20, Math.PI / 2, 0.16],
     [-14.5, -101, 0, 0.16], [14.5, 101, 0, 0.16],
     [-136, -18, Math.PI / 2, 0.16], [136, 18, Math.PI / 2, 0.16],
@@ -5657,14 +5795,14 @@ export function buildAtlantaMap(
   }
 
   const dumpsterCoords: [number, number, number][] = [
-    [-38, -22, Math.PI / 2], [-38, -36, 0],
+    [-38, -22, Math.PI / 2], [-38, -28.5, 0],
     [-106, -24, 0], [-106, 24, 0],
     [38, 22, Math.PI / 2], [38, 36, 0],
     [106, 24, 0], [106, -24, 0],
     [-13.5, -92, 0], [13.5, -92, 0],
-    [-13.5, 70, Math.PI / 2],
-    [-38, -142, 0], [38, -142, 0],
-    [-38, 144, 0], [38, 144, 0],
+    [-23.8, 91.5, Math.PI / 2],
+    [-38, -142, 0], [37.2, -151.5, 0],
+    [-36.8, 151.5, 0], [38, 144, 0],
     [-184, -12, Math.PI / 2], [184, 12, Math.PI / 2],
   ];
 
@@ -5739,18 +5877,18 @@ export function buildAtlantaMap(
     registerBox(bs, bx, 1.25, bz, isRot ? 1.85 : 4.2, 2.5, isRot ? 4.2 : 1.85, false);
   }
 
-  // Curbside Steel Trash Bins & Fire Hydrants (clear of Archway & Skybridge pedestals!)
+  // Curbside Steel Trash Bins & Fire Hydrants (strictly on sidewalks, clear of roads, doorways & pedestals!)
   const trashCoords: [number, number][] = [
-    [-13.5, -20.5], [13.5, 20.2], [-13.5, 16], [13.5, -16],
-    [-4, -71], [4, -71], [-20, -122.5], [20, 122.5],
+    [-12.2, -20.8], [12.2, 20.5], [-12.2, 16.2], [12.2, -16.2],
+    [-11.6, -73.5], [11.6, -73.5], [-20, -122.5], [20, 122.5],
   ];
   for (const [tx, tz] of trashCoords) {
     scene.add(buildTrashCan(tx, tz));
   }
 
   const hydrantSpots: [number, number][] = [
-    [-12.5, -15.5], [12.5, 18], [-62, -10.6], [62, 10.6],
-    [-12.5, -124], [12.5, 124], [-136, -10.6], [136, 10.6],
+    [-11.5, -15.5], [11.5, 18], [-62, -9.6], [62, 9.6],
+    [-11.5, -124], [11.5, 124], [-136, -9.6], [136, 9.6],
   ];
   for (const [hx, hz] of hydrantSpots) {
     scene.add(buildFireHydrant(hx, hz));
@@ -5762,22 +5900,22 @@ export function buildAtlantaMap(
     [13.8, 14.2, -Math.PI / 2],
     [-13.8, -123.5, Math.PI / 2],
     [13.8, 123.5, -Math.PI / 2],
-    [-62.5, -11.5, 0],
-    [62.5, 11.5, Math.PI],
+    [-62.5, -10.8, 0],
+    [62.5, 10.8, Math.PI],
   ];
   for (const [mx, mz, mrot] of mailboxSpecs) {
     scene.add(buildMailbox(mx, mz, mrot));
   }
 
-  // InstancedMesh Steel Safety Bollards along Peachtree Crossroad & storefront curbs (clear of Skybridge & Archway!)
+  // InstancedMesh Steel Safety Bollards along Peachtree curbs (never blocking shop doors, roads, or crosswalks!)
   const bollardCoords: [number, number][] = [
-    [-12.4, -12.5], [-12.4, -14.5], [-12.4, -22.0], [-12.4, -26.0],
-    [-12.4, 12.5], [-12.4, 14.8], [-12.4, 20.5], [-12.4, 28.5],
-    [12.4, -12.5], [12.4, -14.5], [12.4, -22.0], [12.4, -26.0],
-    [12.4, 12.5], [12.4, 14.8], [12.4, 20.5], [12.4, 28.5],
-    [-15.5, -21.5], [-15.5, -26.5], [15.5, 21.5], [15.5, 26.5],
-    [-4.5, -72.8], [4.5, -72.8], [-22.5, -122.8], [-25.5, -122.8],
-    [22.5, 122.8], [25.5, 122.8], [-12.4, -101.5], [12.4, 101.5],
+    [-11.0, -12.5], [-11.0, -14.5], [-11.0, -22.0], [-11.0, -26.0],
+    [-11.0, 12.5], [-11.0, 14.8], [-11.0, 20.5], [-11.0, 28.5],
+    [11.0, -12.5], [11.0, -14.5], [11.0, -22.0], [11.0, -26.0],
+    [11.0, 12.5], [11.0, 14.8], [11.0, 20.5], [11.0, 28.5],
+    [-11.0, -76.5], [-11.0, -83.5], [11.0, -76.5], [11.0, -83.5],
+    [-22.5, -121.8], [-25.5, -121.8],
+    [22.5, 121.8], [25.5, 121.8], [-11.0, -101.5], [11.0, 101.5],
   ];
   const bollardPostGeo = new THREE.CylinderGeometry(0.085, 0.095, 0.92, 10);
   const bollardPostMat = new THREE.MeshStandardMaterial({
@@ -5810,12 +5948,12 @@ export function buildAtlantaMap(
   bollardBandInst.instanceMatrix.needsUpdate = true;
   scene.add(bollardInst, bollardBandInst);
 
-  // Back-alley lived-in clutter tucked beside dumpsters & cut corners (sitting flush on sidewalks!)
+  // Back-alley lived-in clutter tucked beside dumpsters & cut corners (sitting flush on concrete alleys, never grass!)
   const alleyClutterSpecs: [number, number, number][] = [
-    [-39.8, -22.5, 0.4], [-39.6, -36.5, 1.2], [-107.6, -24.5, 0.7],
+    [-39.8, -22.5, 0.4], [-39.6, -28.8, 1.2], [-107.6, -24.5, 0.7],
     [39.8, 22.5, 2.2], [39.6, 36.5, 0.3], [107.6, 24.5, 1.8],
     [-15.2, -92.2, 0.9], [15.2, -92.2, 2.6],
-    [-39.8, -142.2, 0.5], [39.8, 144.2, 1.4],
+    [-39.8, -142.2, 0.5], [-38.4, 151.8, 1.4],
   ];
   for (const [cx, cz, crot] of alleyClutterSpecs) {
     const cl = buildAlleyClutter(cx, cz, crot, textures.woodFence);
@@ -5898,22 +6036,22 @@ export function buildAtlantaMap(
     });
   }
 
-  // --- 6B. BLAZING ALLEY FIRE BURN BARRELS (Image 1!) ---
+  // --- 6B. BLAZING ALLEY FIRE BURN BARRELS (strictly on sidewalks/alleys, clear of porches & mailboxes!) ---
   const burnBarrelSpecs: [number, number, boolean][] = [
     // Right outside each gang hideout & gritty Skull-and-Crown graffiti alleys
-    [79.5, 42.5, true],     // Outside 3rd St. Saints HQ
+    [78.8, 35.8, true],     // Outside Grape St. Crips HQ yard corner
     [54.5, 14.5, true],     // Bankhead graffiti shutter alley
-    [-79.5, -42.5, true],   // Outside Brotherhood 4L HQ
+    [-78.8, -35.8, true],   // Outside 4th St. Piru HQ yard corner
     [-54.5, -14.5, true],   // Bouldercrest graffiti shutter alley
-    [44.5, -120.5, true],   // Outside Samedi Loft HQ
-    [-44.5, 120.5, true],   // Outside Ronin 21 HQ
+    [60.5, -121.0, true],   // Outside ATL Slime Loft HQ corner
+    [-60.5, 121.0, true],   // Outside Hoover 30s HQ corner
     // Secondary atmospheric alley cuts (sprite glow + embers, zero extra lights for 60fps!)
     [-91.5, -16.5, false],
     [91.5, 16.5, false],
     [-38.5, 34.5, false],
     [38.5, -34.5, false],
-    [-12.5, 68.5, false],
-    [12.5, -68.5, false],
+    [-12.5, 68.8, false],
+    [12.5, -68.8, false],
   ];
   for (const [bx, bz, withLight] of burnBarrelSpecs) {
     const bb = buildBurnBarrel(bx, bz, textures.flameTex, textures.glowHalo, withLight);
@@ -5923,8 +6061,9 @@ export function buildAtlantaMap(
     registerBox(bb.group, bx, 0.5, bz, 0.85, 1.0, 0.85, false);
   }
 
-  // --- 6C. SAINTS ROW 2 ELEVATED STEEL EL-TRAIN VIADUCT LOOP & 4 METRO STATIONS (Images 2 & 5!) ---
-  const elTrackY = 8.4;
+  // --- 6C. ELEVATED STEEL MARTA EL-TRAIN VIADUCT LOOP & 4 METRO STATIONS ---
+  // Spans level at elTrackY = 11.4m high above Peachtree Ridge & dips dramatically over Southside Creek Valley!
+  const elTrackY = 11.4;
   const elX = 72;
   const elZ = 112;
   const girderMat = new THREE.MeshStandardMaterial({
@@ -5957,6 +6096,7 @@ export function buildAtlantaMap(
     deck.position.set(cx, elTrackY, cz);
     deck.castShadow = true;
     deck.receiveShadow = true;
+    deck.userData.terrainConformed = true;
     scene.add(deck);
 
     const isHoriz = lenX > lenZ;
@@ -5967,6 +6107,7 @@ export function buildAtlantaMap(
         girderMat
       );
       girder.position.set(cx + (isHoriz ? 0 : off), elTrackY + 0.18, cz + (isHoriz ? off : 0));
+      girder.userData.terrainConformed = true;
       scene.add(girder);
     }
     // Twin steel running rails on top of viaduct
@@ -5976,67 +6117,105 @@ export function buildAtlantaMap(
         railSteelMat
       );
       rail.position.set(cx + (isHoriz ? 0 : roff), elTrackY + 0.34, cz + (isHoriz ? roff : 0));
+      rail.userData.terrainConformed = true;
       scene.add(rail);
     }
   };
 
   addViaductSpan(0, -elZ, elX * 2 + 4.4, 4.1);
   addViaductSpan(0, elZ, elX * 2 + 4.4, 4.1);
-  addViaductSpan(-elX, 0, 4.1, elZ * 2 + 4.4);
-  addViaductSpan(elX, 0, 4.1, elZ * 2 + 4.4);
+  addViaductSpan(-elX, 0, 4.1, elZ * 2 - 4.1);
+  addViaductSpan(elX, 0, 4.1, elZ * 2 - 4.1);
 
-  // Heavy Concrete H-Piers supporting the elevated El-Train viaduct cleanly along boulevard medians
-  const pierCoords: [number, number][] = [
-    [-72, -112], [72, -112], [-72, 112], [72, 112],
-    [-36, -112], [36, -112], [-36, 112], [36, 112],
-    [-72, -78], [-72, -36], [-72, 36], [-72, 78],
-    [72, -78], [72, -36], [72, 36], [72, 78],
-  ];
-  for (const [px, pz] of pierCoords) {
-    const col = new THREE.Mesh(new THREE.BoxGeometry(1.35, elTrackY - 0.3, 1.35), pierConcreteMat);
-    col.position.set(px, (elTrackY - 0.3) / 2, pz);
-    col.castShadow = true;
-    col.receiveShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.65, 1.65), pierConcreteMat);
-    cap.position.set(px, elTrackY - 0.45, pz);
-    if (Math.abs(pz) === elZ && Math.abs(px) < elX) {
-      cap.rotation.y = Math.PI / 2;
+  // Elevated Rail Straddle Portal Bents: piers reach cleanly down into exact hill/valley terrain elevation!
+  const addStraddleBent = (cx: number, cz: number, spanAlongX: boolean, halfSpan: number) => {
+    const beamY = elTrackY - 0.55;
+    for (const s of [-1, 1]) {
+      const px = cx + (spanAlongX ? s * halfSpan : 0);
+      const pz = cz + (spanAlongX ? 0 : s * halfSpan);
+      const footY = getCityElevation(px, pz) - 0.85;
+      const colH = Math.max(2.5, beamY - footY);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, colH, 0.95), pierConcreteMat);
+      col.position.set(px, footY + colH / 2, pz);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      col.userData.terrainConformed = true;
+      scene.add(col);
+      registerBox(col, px, 2.5, pz, 1.05, 5.0, 1.05, false);
     }
-    scene.add(col, cap);
-    registerBox(col, px, 2.5, pz, 1.4, 5.0, 1.4, false);
+    const crossBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(spanAlongX ? halfSpan * 2 + 1.4 : 1.15, 0.72, spanAlongX ? 1.15 : halfSpan * 2 + 1.4),
+      girderMat
+    );
+    crossBeam.position.set(cx, beamY, cz);
+    crossBeam.castShadow = true;
+    crossBeam.userData.terrainConformed = true;
+    scene.add(crossBeam);
+  };
+
+  // West & East Rail (x = +-72, road width 11m -> sidewalks at +-72 +- 6.3m)
+  for (const sx of [-elX, elX]) {
+    for (const bz of [-92, -34, 34, 92]) {
+      addStraddleBent(sx, bz, true, 6.3);
+    }
+  }
+  // North & South Rail (z = +-112, road width 14m -> sidewalks at +-112 +- 7.8m)
+  for (const sz of [-elZ, elZ]) {
+    for (const bx of [-44, 44]) {
+      addStraddleBent(bx, sz, false, 7.8);
+    }
+  }
+  // 4 Corner Transfer Portal Piers grounded cleanly to local hill elevations
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const ox = sx * (elX + 6.4);
+      const oz = sz * (elZ + 7.8);
+      const footY = getCityElevation(ox, oz) - 0.85;
+      const colH = Math.max(2.5, elTrackY - 0.55 - footY);
+      const cornerCol = new THREE.Mesh(new THREE.BoxGeometry(1.15, colH, 1.15), pierConcreteMat);
+      cornerCol.position.set(ox, footY + colH / 2, oz);
+      cornerCol.castShadow = true;
+      cornerCol.userData.terrainConformed = true;
+      scene.add(cornerCol);
+      registerBox(cornerCol, ox, 2.5, oz, 1.25, 5.0, 1.25, false);
+      const diagBeam = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.75, 11.2), girderMat);
+      diagBeam.position.set(sx * (elX + 3.1), elTrackY - 0.55, sz * (elZ + 3.8));
+      diagBeam.rotation.y = Math.atan2(sx * 6.4, sz * 7.8);
+      diagBeam.userData.terrainConformed = true;
+      scene.add(diagBeam);
+    }
   }
 
-  // 4 Green Stilwater Elevated Train Stations (shown as bright green dots on Radar & Territory Map — Image 2!)
+  // 4 Green Elevated Train Stations
   const trainStations: TrainStationLocation[] = [
-    { id: 'st_bouldercrest', name: '4th St. Piru El-Station', x: -72, z: 0 },
-    { id: 'st_bankhead', name: 'Grape St. El-Station', x: 72, z: 0 },
-    { id: 'st_edgewood', name: 'ATL Slime Midtown Station', x: 0, z: -112 },
-    { id: 'st_oldnatl', name: 'Hoover 30s Rail Station', x: 0, z: 112 },
+    { id: 'st_bouldercrest', name: 'Bouldercrest MARTA Station', x: -72, z: 0 },
+    { id: 'st_bankhead', name: 'Bankhead MARTA Station', x: 72, z: 0 },
+    { id: 'st_edgewood', name: 'Edgewood MARTA Station', x: 0, z: -112 },
+    { id: 'st_oldnatl', name: 'College Park MARTA Station', x: 0, z: 112 },
   ];
   for (const st of trainStations) {
     const isNS = Math.abs(st.x) > 10;
     const stGroup = new THREE.Group();
     stGroup.position.set(st.x, 0, st.z);
     if (isNS) stGroup.rotation.y = Math.PI / 2;
+    stGroup.userData.terrainConformed = true;
 
-    // Elevated platform decks flanking both sides of the rail + arched green transit canopy
     for (const sideZ of [-3.6, 3.6]) {
       const plat = new THREE.Mesh(new THREE.BoxGeometry(14, 0.45, 2.6), pierConcreteMat);
       plat.position.set(0, elTrackY + 0.15, sideZ);
       stGroup.add(plat);
     }
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.25, 9.6), stationGreenMat);
-    canopy.position.set(0, elTrackY + 3.65, 0);
+    canopy.position.set(0, elTrackY + 4.15, 0);
     canopy.castShadow = true;
     stGroup.add(canopy);
     for (const [cx, cz] of [[-6.2, -4.4], [6.2, -4.4], [-6.2, 4.4], [6.2, 4.4]]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.24), girderMat);
-      post.position.set(cx, elTrackY + 1.95, cz);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.9, 0.24), girderMat);
+      post.position.set(cx, elTrackY + 2.2, cz);
       stGroup.add(post);
     }
-    // Glowing green transit beacon bar visible from blocks away
-    const beaconBar = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.26, 9.75), stationGlowMat);
-    beaconBar.position.set(0, elTrackY + 3.42, 0);
+    const beaconBar = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.18, 9.75), stationGlowMat);
+    beaconBar.position.set(0, elTrackY + 3.92, 0);
     stGroup.add(beaconBar);
 
     scene.add(stGroup);
@@ -6045,6 +6224,7 @@ export function buildAtlantaMap(
   // Animated 3-Car Articulated El-Train gliding continuously around the elevated city loop!
   const elTrainGroup = buildElevatedTrainCar();
   elTrainGroup.position.set(elX, elTrackY + 0.35, 0);
+  elTrainGroup.userData.terrainConformed = true;
   scene.add(elTrainGroup);
 
   const elTrainWaypoints: { x: number; z: number }[] = [
@@ -6200,14 +6380,13 @@ export function buildAtlantaMap(
   gardenLawn.position.set(42, 0.04, -24.5);
   scene.add(gardenLawn);
 
-  // Reflective Stone-Rimmed Garden Pond
+  // Matte Stone-Rimmed Garden Pond (calm dark slate water, zero plastic glare)
   const pondWaterMat = new THREE.MeshPhysicalMaterial({
     color: 0x243a3c,
-    roughness: 0.14,
-    metalness: 0.12,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 0.85,
+    roughness: 0.52,
+    metalness: 0.06,
+    clearcoat: 0,
+    envMapIntensity: 0.14,
   });
   const pondRim = buildCurvedGrassMedian({
     length: 13.5,
@@ -6215,7 +6394,7 @@ export function buildAtlantaMap(
     curbMat: stoneMasonryMat,
     grassMat: pondWaterMat,
   });
-  pondRim.position.set(50.5, 0.12, -23.5);
+  pondRim.position.set(50.5, 0.16, -23.5);
   scene.add(pondRim);
 
   // Curved Arched Wooden Footbridge spanning the pond right behind the Chinatown Gate!
@@ -6238,7 +6417,7 @@ export function buildAtlantaMap(
 
   // Sun-baked rounded pocket-park turf islands placed strictly inside open sidewalk lots (zero road overlaps!)
   const pocketLawns: [number, number, number, number, number][] = [
-    [-34, -36, 16, 8.5, 0],
+    [-34, -36.8, 14, 7.0, 0],
     [-56, -130, 12, 7.5, 0],
     [56, 130, 12, 7.5, 0],
   ];
@@ -6388,9 +6567,25 @@ export function buildAtlantaMap(
     scene.add(pylonPole, pylonBox);
     registerBox(pylonPole, gx + 7.6, 3.2, gz + 5.2, 0.6, 6.4, 0.6, false);
 
-    // Full-span illuminated Car Wash Archway Canopy cleanly bridging sidewalks over Peachtree (x:0, z:80)
+    // Peachtree 24/7 Express Car Wash Drive-Through Bay on dedicated NE Peachtree commercial lot (x:+17.5, z:-82)
+    // Opposite ATL Wings & Cutz (-17.5, -80) — zero obstruction of Peachtree Ave or Armory/Clinic doors!
+    const cwX = 17.5;
+    const cwZ = -82;
+    const cwPad = new THREE.Mesh(
+      new THREE.BoxGeometry(11.4, 0.18, 15.2),
+      new THREE.MeshStandardMaterial({
+        map: textures.sidewalk,
+        normalMap: textures.sidewalkNormal,
+        color: 0x8f96a2,
+        roughness: 0.86,
+      })
+    );
+    cwPad.position.set(cwX, 0.14, cwZ);
+    cwPad.receiveShadow = true;
+    scene.add(cwPad);
+
     const cwDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(23.6, 0.85, 8.2),
+      new THREE.BoxGeometry(9.6, 0.85, 13.6),
       [
         canopyFasciaMat,
         canopyFasciaMat,
@@ -6400,16 +6595,16 @@ export function buildAtlantaMap(
         canopyFasciaMat,
       ]
     );
-    cwDeck.position.set(0, 5.85, 80);
+    cwDeck.position.set(cwX, 4.95, cwZ);
     cwDeck.castShadow = true;
     scene.add(cwDeck);
-    registerBox(cwDeck, 0, 5.85, 80, 23.6, 0.85, 8.2, false);
-    for (const sx of [-11.1, 11.1]) {
-      const cwCol = new THREE.Mesh(new THREE.BoxGeometry(0.55, 5.7, 0.55), colMat);
-      cwCol.position.set(sx, 2.85 + 0.16, 80);
+    registerBox(cwDeck, cwX, 4.95, cwZ, 9.6, 0.85, 13.6, true);
+    for (const [ox, oz] of [[-4.1, -5.6], [4.1, -5.6], [-4.1, 5.6], [4.1, 5.6]]) {
+      const cwCol = new THREE.Mesh(new THREE.BoxGeometry(0.48, 4.7, 0.48), colMat);
+      cwCol.position.set(cwX + ox, 2.35 + 0.16, cwZ + oz);
       cwCol.castShadow = true;
       scene.add(cwCol);
-      registerBox(cwCol, sx, 3.0, 80, 0.65, 5.7, 0.65, false);
+      registerBox(cwCol, cwX + ox, 2.5, cwZ + oz, 0.58, 4.7, 0.58, false);
     }
   }
 
@@ -6562,7 +6757,7 @@ export function buildAtlantaMap(
 
   const rooftopBillboards: { x: number; y: number; z: number; rotY: number; mat: THREE.Material }[] = [
     { x: -26, y: 7.7, z: -24, rotY: Math.PI / 4, mat: bbZone6Mat },
-    { x: 0, y: 7.6, z: -80, rotY: 0, mat: bbMusicMat },
+    { x: -17.5, y: 6.8, z: -80, rotY: Math.PI / 2, mat: bbMusicMat },
     { x: 26, y: 7.7, z: 24, rotY: -Math.PI * 0.75, mat: bbMusicMat },
     { x: 24, y: 8.4, z: 134, rotY: Math.PI, mat: bbZone6Mat },
   ];
@@ -6597,9 +6792,9 @@ export function buildAtlantaMap(
     archGroup.position.set(0, 0, -18);
     const archDarkSteel = new THREE.MeshStandardMaterial({
       color: 0x1e242e,
-      metalness: 0.48,
-      roughness: 0.48,
-      envMapIntensity: 0.65,
+      metalness: 0.18,
+      roughness: 0.84,
+      envMapIntensity: 0.04,
     });
     const archGoldTrim = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
@@ -6675,21 +6870,20 @@ export function buildAtlantaMap(
     sbGroup.position.set(0, 0, 24);
     const sbSteelMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      metalness: 0.46,
-      roughness: 0.48,
-      envMapIntensity: 0.65,
+      metalness: 0.22,
+      roughness: 0.82,
+      envMapIntensity: 0.05,
     });
     const sbGlassMat = new THREE.MeshPhysicalMaterial({
       color: 0x1e3a5f,
       emissive: 0x38bdf8,
       emissiveIntensity: 0.18,
-      roughness: 0.18,
-      metalness: 0.28,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.12,
+      roughness: 0.74,
+      metalness: 0.06,
+      clearcoat: 0,
       transparent: true,
-      opacity: 0.68,
-      envMapIntensity: 0.85,
+      opacity: 0.64,
+      envMapIntensity: 0.06,
     });
     sbGlassMat.userData.emissiveScale = 0.45;
     const sbGlowStripMat = new THREE.MeshStandardMaterial({
@@ -6822,18 +7016,19 @@ export function buildAtlantaMap(
     truck.rotation.y = 0.18;
     const truckBodyMat = new THREE.MeshPhysicalMaterial({
       color: 0xea580c,
-      roughness: 0.34,
-      metalness: 0.28,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.18,
-      envMapIntensity: 0.82,
+      roughness: 0.88,
+      metalness: 0.04,
+      clearcoat: 0,
+      specularIntensity: 0.10,
+      envMapIntensity: 0.03,
     });
+    truckBodyMat.userData.preserveCarPaint = true;
     const truckCab = new THREE.Mesh(new THREE.BoxGeometry(2.35, 2.55, 5.8), truckBodyMat);
     truckCab.position.y = 1.65;
     truckCab.castShadow = true;
     const truckStripe = new THREE.Mesh(
       new THREE.BoxGeometry(2.42, 0.46, 5.84),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 })
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.92 })
     );
     truckStripe.position.y = 1.25;
     const truckAwning = new THREE.Mesh(
@@ -6867,38 +7062,33 @@ export function buildAtlantaMap(
     coverSpots.push({ x: mx + 2.4, z: mz + 0.8, gangBias: 'westend', role: 'block' });
   }
 
-  // 10. Subtle Realistic Street Puddles (muted damp asphalt in dry weather; mirror reflections boost during Rain!)
+  // 10. Subtle Realistic Street Puddles (muted damp asphalt in dry weather; soft reflections during Rain)
   const puddleMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1b2430,
-    roughness: 0.18,
-    metalness: 0.08,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.82,
+    color: 0x1a2432,
+    roughness: 0.56,
+    metalness: 0.02,
+    clearcoat: 0,
+    specularIntensity: 0.12,
+    envMapIntensity: 0.08,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.16,
+    depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
   const puddleCoords: [number, number, number, number, number][] = [
-    [-4.6, -18, 2.5, 1.4, 0.3], [5.2, -38, 3.0, 1.7, -0.2], [-5.4, 24, 2.8, 1.5, 0.5],
-    [4.4, 46, 2.7, 1.4, -0.4], [3.6, 72, 2.5, 1.4, -0.3],
-    [-26, -3.5, 3.0, 1.5, 0.1], [32, 4.2, 3.1, 1.6, -0.15], [-64, 3.6, 2.7, 1.4, 0.25],
-    [66, -3.8, 2.8, 1.5, -0.2], [-96, -4.1, 3.2, 1.7, 0.08], [98, 3.9, 2.9, 1.5, -0.1],
-    [-46, -62, 2.6, 1.4, 0.2], [48, 62, 2.8, 1.5, -0.25], [-92, 62, 2.7, 1.4, 0.18],
-    [90, -62, 2.8, 1.5, -0.12], [-18, -112, 3.0, 1.6, 0.05], [22, 112, 2.9, 1.5, -0.08],
-    [-72, -34, 2.4, 1.3, 0.4], [72, 34, 2.6, 1.4, -0.35], [-148, -14, 2.8, 1.5, 0.1],
-    [148, 16, 2.9, 1.5, -0.12],
+    [-4.6, -29, 2.4, 1.3, 0.3], [5.2, -38, 2.8, 1.6, -0.2], [-5.4, 24, 2.6, 1.4, 0.5],
+    [4.4, 38, 2.5, 1.4, -0.4], [3.6, 78, 2.4, 1.3, -0.3],
+    [-26, -3.5, 2.8, 1.4, 0.1], [32, 4.2, 2.9, 1.5, -0.15], [-64, 3.6, 2.5, 1.3, 0.25],
+    [66, -3.8, 2.6, 1.4, -0.2], [-96, -4.1, 3.0, 1.6, 0.08], [98, 3.9, 2.7, 1.4, -0.1],
+    [-46, -62, 2.5, 1.3, 0.2], [48, 62, 2.6, 1.4, -0.25], [-92, 62, 2.5, 1.3, 0.18],
+    [90, -62, 2.6, 1.4, -0.12], [-18, -112, 2.8, 1.5, 0.05], [22, 112, 2.7, 1.4, -0.08],
+    [-72, -34, 2.3, 1.2, 0.4], [72, 34, 2.5, 1.3, -0.35], [-148, -14, 2.6, 1.4, 0.1],
+    [148, 16, 2.7, 1.4, -0.12],
   ];
-  const puddleGeo = new THREE.CircleGeometry(1, 16);
   for (const [px, pz, rx, rz, rot] of puddleCoords) {
-    const p = new THREE.Mesh(puddleGeo, puddleMat);
-    p.rotation.x = -Math.PI / 2;
-    p.rotation.z = rot;
-    p.scale.set(rx, rz, 1);
-    p.position.set(px, 0.032, pz);
-    p.receiveShadow = true;
+    const p = buildTerrainConformedPlane(rx * 2, rz * 2, px, pz, 0.048, puddleMat, rot, 2.2);
     scene.add(p);
   }
 
@@ -6912,10 +7102,10 @@ export function buildAtlantaMap(
     metalness: 0.7,
   });
   const fenceSegs: [number, number, number, number][] = [
-    [0, -178, 438, 0],
-    [0, 178, 438, 0],
-    [-218, 0, 356, Math.PI / 2],
-    [218, 0, 356, Math.PI / 2],
+    [0, -238, 588, 0],
+    [0, 238, 588, 0],
+    [-292, 0, 476, Math.PI / 2],
+    [292, 0, 476, Math.PI / 2],
   ];
   for (const [fx, fz, len, rot] of fenceSegs) {
     const f = new THREE.Mesh(new THREE.PlaneGeometry(len, 3.2), fenceMat);
@@ -6924,20 +7114,32 @@ export function buildAtlantaMap(
     scene.add(f);
   }
 
+  // Grass-bed garden/park trees (no sidewalk iron grates!) vs concrete sidewalk street trees (with iron tree grates!)
+  const parkTreeCoords: [number, number][] = [
+    [28.5, -16.2], [38.5, -16.8], [41.5, -29.2], [58.5, -17.5], [59.5, -28.5],
+    [-34, -36.8],
+  ];
   const treeCoords: [number, number][] = [
-    // Lush organic shade trees framing the Chinatown Garden Wall, Pagoda & Footbridge
-    [21.5, -15.5], [28.5, -16.2], [38.5, -16.8], [41.5, -29.2], [58.5, -17.5], [59.5, -28.5], [24.5, -34.5],
-    // Core avenue & pocket park shade trees (strictly clear of Basketball Court fences, roads, and utility poles!)
-    [-20, 14], [-50, 14], [-34, -36], [-18, -46], [18, 46],
-    [-108, -12.5], [-108, 12.5], [108, -12.5], [108, 12.5],
+    // Chinatown perimeter sidewalk trees
+    [21.5, -15.5], [24.5, -34.5],
+    // Core avenue & block shade trees (strictly clear of hideouts, court fences, roads, and utility poles!)
+    [-20, 14], [-50, 14], [-18, -46], [18, 46],
+    [-108, -11.5], [-108, 11.5], [108, -11.5], [108, 11.5],
     [-62, -100], [62, -100], [-62, 100], [62, 100],
-    [-84, -52], [84, 52], [-84, 52], [84, -52],
+    [-81.5, -53.8], [81.5, 53.8], [-84, 52], [84, -52],
     [-132, -52], [-132, 52], [132, -52], [132, 52],
     [-28, -166], [28, -166], [-92, -166], [92, -166],
     [-28, 166], [28, 166], [-92, 166], [92, 166],
     [-206, -96], [-206, -18], [-206, 96],
     [206, -96], [206, 18], [206, 96],
   ];
+  parkTreeCoords.forEach(([tx, tz], idx) => {
+    const tree = buildUrbanTree(idx + 50, textures.barkTex, textures.barkNormal);
+    tree.position.set(tx, 0.16, tz);
+    const s = 0.9 + (idx % 3) * 0.1;
+    tree.scale.set(s, s, s);
+    scene.add(tree);
+  });
   treeCoords.forEach(([tx, tz], idx) => {
     const tree = buildUrbanTree(idx + 5, textures.barkTex, textures.barkNormal);
     tree.position.set(tx, 0.16, tz);
@@ -6974,33 +7176,33 @@ export function buildAtlantaMap(
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 
   // Custom landmark crown coordinates (skip generic crown/antenna on these so nothing pokes through!)
-  const landmarkCrownKeys = new Set(['16,-282', '82,-270', '-112,-268', '146,-258']);
+  const landmarkCrownKeys = new Set(['16,-348', '82,-336', '-112,-334', '146,-324']);
 
   const towerSpec: [number, number, number, number, number, boolean][] = [
-    // North Midtown / Downtown Skyline Wall (Westin at -46,-275 is built as its own custom cylinder below!)
-    [-235, -245, 34, 72, 30, false],
-    [-175, -258, 30, 96, 30, true],
-    [-112, -268, 32, 128, 30, true],
-    [16, -282, 36, 178, 34, true],
-    [82, -270, 32, 134, 30, true],
-    [146, -258, 34, 102, 30, false],
-    [212, -245, 32, 74, 30, true],
-    // West Skyline Towers
-    [-276, -155, 34, 58, 34, false],
-    [-280, -68, 32, 68, 38, true],
-    [-280, 26, 34, 54, 40, false],
-    [-274, 124, 34, 62, 36, true],
-    // East Skyline Towers
-    [276, -155, 34, 64, 34, true],
-    [280, -64, 34, 78, 38, false],
-    [280, 32, 34, 60, 40, true],
-    [274, 124, 34, 56, 36, false],
-    // South Horizon Towers
-    [-168, 255, 36, 54, 32, false],
-    [-86, 265, 38, 66, 32, true],
-    [0, 272, 42, 78, 34, true],
-    [88, 265, 38, 62, 32, false],
-    [172, 255, 36, 52, 32, true],
+    // North Midtown / Downtown Skyline Wall pushed cleanly outside Grant Park (Z <= -310)
+    [-265, -312, 34, 72, 30, false],
+    [-195, -324, 30, 96, 30, true],
+    [-112, -334, 32, 128, 30, true],
+    [16, -348, 36, 178, 34, true],
+    [82, -336, 32, 134, 30, true],
+    [146, -324, 34, 102, 30, false],
+    [232, -312, 32, 74, 30, true],
+    // West Skyline Towers pushed cleanly outside Kirkwood Cul-de-Sac (X <= -350)
+    [-352, -165, 34, 58, 34, false],
+    [-358, -72, 32, 68, 38, true],
+    [-358, 28, 34, 54, 40, false],
+    [-350, 132, 34, 62, 36, true],
+    // East Skyline Towers pushed cleanly outside Bankhead Strip Plaza (X >= 350)
+    [352, -165, 34, 64, 34, true],
+    [358, -68, 32, 78, 38, false],
+    [358, 34, 34, 60, 40, true],
+    [350, 132, 34, 56, 36, false],
+    // South Horizon Towers pushed cleanly outside Mechanicsville Auto Yard (Z >= 315)
+    [-188, 315, 36, 54, 32, false],
+    [-96, 325, 38, 66, 32, true],
+    [0, 332, 42, 78, 34, true],
+    [98, 325, 38, 62, 32, false],
+    [192, 315, 36, 52, 32, true],
   ];
 
   for (const [sx, sz, sw, sh, sd, isGlass] of towerSpec) {
@@ -7032,7 +7234,7 @@ export function buildAtlantaMap(
   }
 
   // Iconic Downtown Atlanta Landmarks on the North Horizon:
-  // 1. Bank of America Plaza (Illuminated Golden Open-Lattice Pyramid Crown + Tall Spire at x:16, z:-282)
+  // 1. Bank of America Plaza (Illuminated Golden Open-Lattice Pyramid Crown + Tall Spire at x:16, z:-348)
   const boaGoldMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xffb84d,
@@ -7044,17 +7246,17 @@ export function buildAtlantaMap(
   boaGoldMat.userData.emissiveScale = 0.75;
   emissiveMaterials.push(boaGoldMat);
   const boaCrown = new THREE.Mesh(new THREE.ConeGeometry(11.5, 28, 4), boaGoldMat);
-  boaCrown.position.set(16, 192, -282);
+  boaCrown.position.set(16, 192, -348);
   boaCrown.rotation.y = Math.PI / 4;
   const boaSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.85, 26, 6), boaGoldMat);
-  boaSpire.position.set(16, 217, -282);
+  boaSpire.position.set(16, 217, -348);
   const spireBeacon = new THREE.Mesh(new THREE.SphereGeometry(1.75, 8, 8), beaconMat.clone());
-  spireBeacon.position.set(16, 231, -282);
+  spireBeacon.position.set(16, 231, -348);
   spireBeacon.userData.phase = 0.2;
   scene.add(boaCrown, boaSpire, spireBeacon);
   skylineBeacons.push(spireBeacon);
 
-  // 2. Westin Peachtree Plaza (Iconic Cylindrical Glass Skyscraper + Illuminated Sky-Lounge Ring at x:-46, z:-275)
+  // 2. Westin Peachtree Plaza (Iconic Cylindrical Glass Skyscraper + Illuminated Sky-Lounge Ring at x:-46, z:-341)
   const westinMat = new THREE.MeshStandardMaterial({
     map: textures.skylineTowerColor,
     emissive: 0xbae6fd,
@@ -7068,25 +7270,25 @@ export function buildAtlantaMap(
   westinMat.userData.emissiveScale = 0.7;
   emissiveMaterials.push(westinMat);
   const westinCyl = new THREE.Mesh(new THREE.CylinderGeometry(16.8, 17.4, 162, 22), westinMat);
-  westinCyl.position.set(-46, 81, -275);
+  westinCyl.position.set(-46, 81, -341);
   const westinRing = new THREE.Mesh(new THREE.TorusGeometry(16.6, 1.35, 8, 24), boaGoldMat);
   westinRing.rotation.x = Math.PI / 2;
-  westinRing.position.set(-46, 158, -275);
+  westinRing.position.set(-46, 158, -341);
   const westinAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.65, 22, 6), ironMat);
-  westinAnt.position.set(-46, 173, -275);
+  westinAnt.position.set(-46, 173, -341);
   const westinBcn = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 8), beaconMat.clone());
-  westinBcn.position.set(-46, 185, -275);
+  westinBcn.position.set(-46, 185, -341);
   westinBcn.userData.phase = 1.9;
   scene.add(westinCyl, westinRing, westinAnt, westinBcn);
   skylineBeacons.push(westinBcn);
 
-  // 3. One Atlantic Center (Iconic Stepped Gothic Copper-Gold Pyramid Crown at x:82, z:-270)
+  // 3. One Atlantic Center (Iconic Stepped Gothic Copper-Gold Pyramid Crown at x:82, z:-336)
   const oacPyramid = new THREE.Mesh(new THREE.ConeGeometry(12.2, 26, 4), boaGoldMat);
-  oacPyramid.position.set(82, 151, -270);
+  oacPyramid.position.set(82, 151, -336);
   oacPyramid.rotation.y = Math.PI / 4;
   scene.add(oacPyramid);
 
-  // 4. 191 Peachtree Tower (Twin Illuminated Crown Lanterns at x:-112, z:-268)
+  // 4. 191 Peachtree Tower (Twin Illuminated Crown Lanterns at x:-112, z:-334)
   const crownLanternMat = new THREE.MeshStandardMaterial({
     color: 0xe0f2fe,
     emissive: 0x7dd3fc,
@@ -7098,28 +7300,29 @@ export function buildAtlantaMap(
   emissiveMaterials.push(crownLanternMat);
   for (const lx of [-118.5, -105.5]) {
     const twinCrown = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 5.2, 18, 6), crownLanternMat);
-    twinCrown.position.set(lx, 141, -268);
+    twinCrown.position.set(lx, 141, -334);
     scene.add(twinCrown);
   }
 
-  // 5. Truist Plaza (Stepped Illuminated Neo-Classical Crown at x:146, z:-258)
+  // 5. Truist Plaza (Stepped Illuminated Neo-Classical Crown at x:146, z:-324)
   const truistLantern = new THREE.Mesh(new THREE.BoxGeometry(14, 15, 14), boaGoldMat);
-  truistLantern.position.set(146, 114, -258);
+  truistLantern.position.set(146, 114, -324);
   scene.add(truistLantern);
 
-  // 6. Rotating Illuminated SkyView Atlanta Ferris Wheel on the North Horizon (x:-16, z:-236)
+  // 6. Rotating Illuminated SkyView Atlanta Ferris Wheel on the North Horizon (x:-16, z:-296)
   const skyView = buildSkyViewFerrisWheel();
-  skyView.group.position.set(-16, 0, -236);
+  skyView.group.position.set(-16, 0, -296);
   skyView.group.rotation.y = 0.22;
   scene.add(skyView.group);
 
-  // IMAGE 4 HORIZON LANDMARK: Distant Hazy Blue-Steel Suspension Bridge rising behind the rooftops!
+  // Distant Hazy Blue-Steel Suspension Bridge spanning cleanly behind the Downtown Skyline (zero tower clipping!)
   const bridgeGroup = new THREE.Group();
-  bridgeGroup.position.set(90, 0, -262);
+  bridgeGroup.position.set(18, 0, -408);
   const bridgeSteelMat = new THREE.MeshStandardMaterial({
     color: 0x5f7489,
-    roughness: 0.72,
-    metalness: 0.42,
+    roughness: 0.88,
+    metalness: 0.16,
+    envMapIntensity: 0.04,
   });
   // Long bridge road deck + truss girder
   const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(240, 2.4, 7.5), bridgeSteelMat);
@@ -7189,7 +7392,7 @@ export function buildAtlantaMap(
     { x: 0, z: -64 }, { x: 0, z: 64 }, { x: -24, z: -118 }, { x: 24, z: 118 },
     { x: -72, z: -116 }, { x: 72, z: -116 }, { x: -72, z: 116 }, { x: 72, z: 116 },
     { x: -152, z: -30 }, { x: -152, z: 30 }, { x: 152, z: -30 }, { x: 152, z: 30 },
-    { x: -178, z: -10 }, { x: 178, z: 10 }, { x: -34, z: 20 }, { x: 34, z: -20 },
+    { x: -178, z: -10 }, { x: 178, z: 10 }, { x: -34, z: 20 }, { x: 46, z: -13.5 },
   ];
 
   // Block hangout spots per neighborhood set (including multi-room interiors & front stoops of each Gang HQ!)
@@ -7207,7 +7410,7 @@ export function buildAtlantaMap(
       { x: 94.5, z: 44.2 },   // Inside Grape St. Crips Villa VIP Lounge
       { x: 90.5, z: 40.5 },   // Inside Grape St. Crips Villa Bar/Pool Hall
       { x: 80.5, z: 44.2 },   // Outside Grape St. Crips Villa Stoop
-      { x: 34, z: -22 },      // Sixty Hangout Lot
+      { x: 46, z: -13.5 },    // Chinatown Gate Plaza Hangout
       { x: 19, z: 22 },       // Outside Bankhead 24H Liquor
       { x: 82, z: -24 },      // Bankhead Courtyard N
       { x: 148, z: 24 },      // Hollowell Pkwy Corner
@@ -7277,6 +7480,34 @@ export function buildAtlantaMap(
   // Crisp glowing doorway / interior counter rings colored by Shop Type or Gang Hideout!
   const storeRingGeo = new THREE.RingGeometry(1.05, 1.38, 28);
   const walkableInteriorStoreIds = new Set(walkableShopStores.map((s) => s.id));
+
+  // --- 8B. 1.6x EXPANDED OUTER DISTRICTS & CITY-WIDE ARCHITECTURAL / STREET DETAIL PASS ---
+  buildExpandedOuterDistrictsAndDetails({
+    scene,
+    textures,
+    colliders,
+    raycastMeshes,
+    minimapBuildings,
+    coverSpots,
+    stores,
+    hangoutSeats,
+    blockHangouts,
+    cutWaypoints,
+    civilianWaypoints,
+    emissiveMaterials,
+    wetSurfaceMaterials,
+    registerSnowSurface,
+    walkableInteriorStoreIds,
+    buildUrbanTree,
+    sidewalkMat,
+    curbStoneMat,
+    grassMat,
+    intersectionAsphaltMat,
+    stripeMat,
+    fenceMat,
+    ironMat,
+  });
+
   for (const st of stores) {
     const hexStr =
       st.isHideout && st.gang
@@ -7302,8 +7533,8 @@ export function buildAtlantaMap(
   const territories: TerritoryZone[] = [
     {
       id: 'bouldercrest',
-      name: '4th St. Blocks',
-      subtitle: '4th Street Pirus Core Strip & Projects',
+      name: 'Bouldercrest Strip',
+      subtitle: 'Zone 6 4L Core Strip & Projects',
       minX: -144,
       maxX: -22,
       minZ: -104,
@@ -7317,7 +7548,7 @@ export function buildAtlantaMap(
     {
       id: 'kirkwood',
       name: 'Kirkwood Porch Row',
-      subtitle: '4th St. Westside Residential Houses',
+      subtitle: 'Zone 6 4L Eastside Residential Blocks',
       minX: -216,
       maxX: -144,
       minZ: -176,
@@ -7330,8 +7561,8 @@ export function buildAtlantaMap(
     },
     {
       id: 'bankhead',
-      name: 'Grape St. & Bankhead',
-      subtitle: 'Grape Street Crips Main Block & Crib',
+      name: 'Bankhead & West End',
+      subtitle: 'Westside 4PF Main Strip & Studio Crib',
       minX: 22,
       maxX: 144,
       minZ: -104,
@@ -7344,8 +7575,8 @@ export function buildAtlantaMap(
     },
     {
       id: 'westlake',
-      name: 'West Lake Row',
-      subtitle: 'Grape St. Porch Houses & Hollowell',
+      name: 'West Lake & Hollowell',
+      subtitle: 'Westside 4PF Porch Houses & Hollowell Pkwy',
       minX: 144,
       maxX: 216,
       minZ: -176,
@@ -7358,8 +7589,8 @@ export function buildAtlantaMap(
     },
     {
       id: 'edgewood',
-      name: 'Slime Midtown',
-      subtitle: 'ATL Slime North Plaza & Lofts',
+      name: 'Edgewood & Zone 3',
+      subtitle: 'YSL Slime North Plaza & Lofts',
       minX: -144,
       maxX: 144,
       minZ: -176,
@@ -7372,8 +7603,8 @@ export function buildAtlantaMap(
     },
     {
       id: 'oldnatl',
-      name: 'Hoover 30s Strip',
-      subtitle: 'Hoover 30s Southside & Warehouses',
+      name: 'Old Nat’l Strip',
+      subtitle: 'Southside 85s Corridor & Warehouses',
       minX: -144,
       maxX: 144,
       minZ: 104,
@@ -7412,6 +7643,63 @@ export function buildAtlantaMap(
       contested: false,
       incomePerTick: 65,
     },
+    // --- 4 NEW 1.6x OUTER EXPANSION CAPTURABLE DISTRICTS (12 TOTAL) ---
+    {
+      id: 'kirkwood_culdesac',
+      name: 'Kirkwood Cul-de-Sac',
+      subtitle: 'Trap Houses, Backyard Garages & Oak Circle',
+      minX: -290,
+      maxX: -216,
+      minZ: -182,
+      maxZ: 182,
+      owner: 'eastside',
+      captureProgress: 0,
+      capturingGang: null,
+      contested: false,
+      incomePerTick: 45,
+    },
+    {
+      id: 'bankhead_plaza',
+      name: 'Bankhead Strip & Wash',
+      subtitle: 'ATL Fuel, Zone 6 Suds Car Wash & Pawn Plaza',
+      minX: 216,
+      maxX: 290,
+      minZ: -182,
+      maxZ: 182,
+      owner: 'westend',
+      captureProgress: 0,
+      capturingGang: null,
+      contested: false,
+      incomePerTick: 55,
+    },
+    {
+      id: 'grant_skate_park',
+      name: 'Grant Park & Skate Plaza',
+      subtitle: 'Concrete Skatepark, Food Trucks & Twin Courts',
+      minX: -216,
+      maxX: 216,
+      minZ: -236,
+      maxZ: -182,
+      owner: 'edgewood',
+      captureProgress: 0,
+      capturingGang: null,
+      contested: false,
+      incomePerTick: 60,
+    },
+    {
+      id: 'mechanicsville_yard',
+      name: 'Mechanicsville Auto Yard',
+      subtitle: 'Open Garage Bays, Container Alleys & Cut-Throughs',
+      minX: -216,
+      maxX: 216,
+      minZ: 182,
+      maxZ: 236,
+      owner: 'oldnatl',
+      captureProgress: 0,
+      capturingGang: null,
+      contested: false,
+      incomePerTick: 55,
+    },
   ];
 
   // Register snow accumulation materials (lawns, roofs, sidewalks, dusted roads, curbs & tree/bush foliage)
@@ -7427,6 +7715,74 @@ export function buildAtlantaMap(
   const foliageMats = getSharedFoliageMaterials();
   for (let i = 0; i < foliageMats.length; i++) {
     registerSnowSurface(foliageMats[i], 0.56 + (i % 2) * 0.1);
+  }
+
+  // --- 10. BREAK THE GRID: PEACHTREE TRAFFIC CIRCLE, CURVED BELTLINE TRAILS & HILLSIDE OUTCROPS ---
+  buildPeachtreeRoundabout(
+    scene,
+    textures,
+    curbStoneMat,
+    grassMat,
+    stoneMasonryMat,
+    intersectionAsphaltMat,
+    stripeMat,
+    colliders,
+    raycastMeshes
+  );
+  buildAtlantaBeltLineAndOrganicParks(
+    scene,
+    textures,
+    curbStoneMat,
+    grassMat,
+    stoneMasonryMat,
+    colliders
+  );
+
+  // --- 10B. DEMO CITY INSPIRED SWEEPING ELEVATED HIGHWAY, INTERSTATE GANTRIES & MODERN LIT SKYLINE ---
+  const demoCityHighway = buildDemoCityHighwayAndSkyline(scene, textures);
+  for (const em of demoCityHighway.emissiveMaterials) {
+    emissiveMaterials.push(em);
+  }
+
+  // --- 10C. URBAN PROPS PACK EXTERIOR STREET FURNITURE (Strictly matte PBR, 0-overlap clearance checked) ---
+  buildUrbanPropsPack(scene, textures, colliders, emissiveMaterials);
+
+  // Localized organic wet-road puddles along Peachtree Ave & Traffic Circle approaches
+  // (catches subtle warm streetlamp & neon sky reflections in dusk/midnight/rain while dry asphalt & cars stay strictly matte!)
+  const demoPuddleSpots: [number, number, number, number][] = [
+    [6.2, -24, 5.4, 3.2],
+    [-6.5, -42, 4.8, 3.0],
+    [6.4, 28, 5.2, 3.1],
+    [-6.2, 46, 4.6, 2.8],
+    [13.5, 5.2, 4.4, 2.9],
+    [-13.5, -5.2, 4.4, 2.9],
+    [28, 4.8, 5.0, 2.7],
+    [-32, -4.8, 5.2, 2.9],
+    [6.0, -88, 5.4, 3.0],
+    [-6.0, 88, 5.0, 2.9],
+  ];
+  for (const [px, pz, pw, pd] of demoPuddleSpots) {
+    const pMesh = buildTerrainConformedPlane(pw, pd, px, pz, 0.048, puddleMat, (px + pz) * 0.07, 2.2);
+    scene.add(pMesh);
+  }
+
+  // --- 11. AUTOMATIC TERRAIN-CONFORMING SWEEP FOR ALL REMAINING HOUSES, HIDEOUTS, SHOPS & STREET PROPS ---
+  const skipConform = new Set<THREE.Object3D>([
+    elTrainGroup,
+    demoCityHighway.root,
+    demoCityHighway.trafficGroup,
+  ]);
+  conformRemainingWorldToTerrain(scene, sceneStartChildCount, skipConform, plinthMat);
+
+  // Keep hangoutSeat.seatY strictly LOCAL above seat.baseY (never add getCityElevation twice!).
+  // Sync animated burn barrel flame baseY to exact local hill elevation.
+  const flameWorldPos = new THREE.Vector3();
+  for (const sp of burnBarrelFlames) {
+    sp.updateMatrixWorld(true);
+    sp.getWorldPosition(flameWorldPos);
+    if (typeof sp.userData.baseY === 'number' && sp.parent === scene) {
+      sp.userData.baseY += getCityElevation(flameWorldPos.x, flameWorldPos.z);
+    }
   }
 
   return {
@@ -7458,6 +7814,7 @@ export function buildAtlantaMap(
     ferrisWheelGroup: skyView.group,
     ferrisWheelRotor: skyView.wheel,
     hoodDogs,
-    worldBounds: { minX: -214, maxX: 214, minZ: -174, maxZ: 174 },
+    demoCityHighway,
+    worldBounds: { minX: -290, maxX: 290, minZ: -236, maxZ: 236 },
   };
 }

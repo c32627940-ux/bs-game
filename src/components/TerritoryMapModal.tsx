@@ -11,14 +11,16 @@ import {
 interface TerritoryMapModalProps {
   hud: HudSnapshot;
   onClose: () => void;
+  onSetCustomWaypoint: (x: number, z: number, label: string) => void;
+  onClearCustomWaypoint: () => void;
 }
 
 const MAP_W = 720;
 const MAP_H = 560;
-const WORLD_MIN_X = -220;
-const WORLD_MAX_X = 220;
-const WORLD_MIN_Z = -180;
-const WORLD_MAX_Z = 180;
+const WORLD_MIN_X = -296;
+const WORLD_MAX_X = 296;
+const WORLD_MIN_Z = -242;
+const WORLD_MAX_Z = 242;
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -28,7 +30,12 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
+export function TerritoryMapModal({
+  hud,
+  onClose,
+  onSetCustomWaypoint,
+  onClearCustomWaypoint,
+}: TerritoryMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { minimap } = hud;
 
@@ -111,24 +118,26 @@ export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
       ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
     }
 
-    // 3. Sidewalks & Major Road Grid
+    // 3. Sidewalks & Major Road Grid (7x7 expanded grid including outer ring boulevards)
+    const mapRoadXs = [-228, -148, -72, 0, 72, 148, 228];
+    const mapRoadZs = [-188, -112, -62, 0, 62, 112, 188];
     ctx.fillStyle = '#1b2231';
-    for (const rx of [-152, -72, 0, 72, 152]) {
-      const rw = (rx === 0 ? 18 : 14) + 5;
+    for (const rx of mapRoadXs) {
+      const rw = (rx === 0 ? 20 : Math.abs(rx) === 72 ? 11 : 14) + 5;
       ctx.fillRect(sx(rx - rw / 2), pad, sw(rw), drawH);
     }
-    for (const rz of [-112, 0, 112]) {
-      const rh = (rz === 0 ? 18 : 14) + 5;
+    for (const rz of mapRoadZs) {
+      const rh = (rz === 0 ? 16 : Math.abs(rz) === 62 ? 11.6 : 14) + 5;
       ctx.fillRect(pad, sz(rz - rh / 2), drawW, sh(rh));
     }
 
     ctx.fillStyle = '#252e3f';
-    for (const rx of [-152, -72, 0, 72, 152]) {
-      const rw = rx === 0 ? 18 : 14;
+    for (const rx of mapRoadXs) {
+      const rw = rx === 0 ? 20 : Math.abs(rx) === 72 ? 11 : 14;
       ctx.fillRect(sx(rx - rw / 2), pad, sw(rw), drawH);
     }
-    for (const rz of [-112, 0, 112]) {
-      const rh = rz === 0 ? 18 : 14;
+    for (const rz of mapRoadZs) {
+      const rh = rz === 0 ? 16 : Math.abs(rz) === 62 ? 11.6 : 14;
       ctx.fillRect(pad, sz(rz - rh / 2), drawW, sh(rh));
     }
 
@@ -265,6 +274,39 @@ export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
       ctx.lineTo(8, 0);
       ctx.lineTo(0, 8);
       ctx.lineTo(-8, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#090b10';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 9b. Player-Placed Custom Cyan GPS Waypoint Pin
+    if (minimap.customWaypoint) {
+      const cxp = sx(minimap.customWaypoint.x);
+      const czp = sz(minimap.customWaypoint.z);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.58)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sx(minimap.playerX), sz(minimap.playerZ));
+      ctx.lineTo(cxp, czp);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.translate(cxp, czp);
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.moveTo(0, -8);
+      ctx.lineTo(7, 0);
+      ctx.lineTo(0, 8);
+      ctx.lineTo(-7, 0);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#090b10';
@@ -411,6 +453,60 @@ export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
   const playerIncome = playerOwnedZones.reduce((sum, z) => sum + z.incomePerTick, 0);
   const neutralCount = territories.filter((t) => t.owner === 'neutral').length;
 
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = ((e.clientX - rect.left) / rect.width) * MAP_W;
+    const clickY = ((e.clientY - rect.top) / rect.height) * MAP_H;
+    const pad = 22;
+    const drawW = MAP_W - pad * 2;
+    const drawH = MAP_H - pad * 2;
+    const wx = WORLD_MIN_X + ((clickX - pad) / drawW) * (WORLD_MAX_X - WORLD_MIN_X);
+    const wz = WORLD_MIN_Z + ((clickY - pad) / drawH) * (WORLD_MAX_Z - WORLD_MIN_Z);
+    if (wx < WORLD_MIN_X || wx > WORLD_MAX_X || wz < WORLD_MIN_Z || wz > WORLD_MAX_Z) return;
+
+    // Snap cleanly to nearby Hideout, Shop, or MARTA Station if within 14m
+    let label = 'GPS Pin';
+    let bestDist = 14;
+    let snapX = wx;
+    let snapZ = wz;
+    for (const h of minimap.hideouts) {
+      const d = Math.hypot(h.x - wx, h.z - wz);
+      if (d < bestDist) {
+        bestDist = d;
+        snapX = h.x;
+        snapZ = h.z;
+        label = h.name;
+      }
+    }
+    for (const s of minimap.stores) {
+      const d = Math.hypot(s.x - wx, s.z - wz);
+      if (d < bestDist) {
+        bestDist = d;
+        snapX = s.x;
+        snapZ = s.z;
+        label = s.name;
+      }
+    }
+    for (const st of minimap.trainStations) {
+      const d = Math.hypot(st.x - wx, st.z - wz);
+      if (d < bestDist) {
+        bestDist = d;
+        snapX = st.x;
+        snapZ = st.z;
+        label = st.name;
+      }
+    }
+    if (label === 'GPS Pin') {
+      const zone = territories.find(
+        (z) => wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ
+      );
+      if (zone) label = `${zone.name} Pin`;
+    }
+    onSetCustomWaypoint(snapX, snapZ, label);
+  };
+
   return (
     <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#05070c]/82 backdrop-blur-sm p-4">
       <div className="w-full max-w-6xl hud-glass-strong hud-cut flex flex-col max-h-[92vh] overflow-hidden animate-ui-pop">
@@ -425,14 +521,23 @@ export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/12 px-6 py-4 bg-[#090c14]/90">
           <div>
             <div className="text-xs font-medium text-zinc-400">
-              Atlanta, Georgia · Zone 6 Turf Overview
+              Atlanta, Georgia · Click anywhere on the map to set a live GPS Waypoint
             </div>
             <h2 className="font-display text-2xl font-bold tracking-wide text-white uppercase leading-tight mt-0.5">
               City Territory Map
             </h2>
           </div>
 
-          <div className="flex items-center gap-6 text-xs">
+          <div className="flex items-center gap-4 text-xs">
+            {minimap.customWaypoint && (
+              <button
+                type="button"
+                onClick={onClearCustomWaypoint}
+                className="px-3 py-2 text-xs font-semibold bg-cyan-500/18 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40 cursor-pointer transition-colors"
+              >
+                Clear Pin ({minimap.customWaypoint.label})
+              </button>
+            )}
             <div className="text-right">
               <div className="text-[11px] text-zinc-400">Your Hood Control</div>
               <div className="font-mono-num text-sm font-bold text-white mt-0.5">
@@ -458,7 +563,9 @@ export function TerritoryMapModal({ hud, onClose }: TerritoryMapModalProps) {
               ref={canvasRef}
               width={MAP_W}
               height={MAP_H}
-              className="w-full max-w-[720px] h-auto border border-white/14 shadow-[0_12px_36px_rgba(0,0,0,0.65)]"
+              onClick={handleCanvasClick}
+              title="Click anywhere to place a live Cyan GPS Waypoint"
+              className="w-full max-w-[720px] h-auto border border-white/14 shadow-[0_12px_36px_rgba(0,0,0,0.65)] cursor-crosshair"
             />
           </div>
 

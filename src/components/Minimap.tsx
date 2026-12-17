@@ -24,8 +24,8 @@ interface MinimapProps {
   onOpenMap?: () => void;
 }
 
-const ROAD_XS = [-152, -72, 0, 72, 152];
-const ROAD_ZS = [-112, 0, 112];
+const ROAD_XS = [-228, -148, -72, 0, 72, 148, 228];
+const ROAD_ZS = [-188, -112, -62, 0, 62, 112, 188];
 
 const MODE_CONFIG: Record<
   MinimapMode,
@@ -251,23 +251,23 @@ export function Minimap({
         y: (wz - d.playerZ) * scale,
       });
 
-      // 2. City Landmass Footprint & Subtle Architectural Parcel Grid
-      const landTL = toLocal(-220, -180);
+      // 2. City Landmass Footprint & Subtle Architectural Parcel Grid (1.6x Expanded City)
+      const landTL = toLocal(-294, -240);
       ctx.fillStyle = '#131924';
-      ctx.fillRect(landTL.x, landTL.y, 440 * scale, 360 * scale);
+      ctx.fillRect(landTL.x, landTL.y, 588 * scale, 480 * scale);
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
       ctx.lineWidth = 0.7;
       ctx.beginPath();
-      for (let gx = -200; gx <= 200; gx += 24) {
-        const a = toLocal(gx, -180);
-        const b = toLocal(gx, 180);
+      for (let gx = -276; gx <= 276; gx += 24) {
+        const a = toLocal(gx, -240);
+        const b = toLocal(gx, 240);
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
       }
-      for (let gz = -160; gz <= 160; gz += 24) {
-        const a = toLocal(-220, gz);
-        const b = toLocal(220, gz);
+      for (let gz = -224; gz <= 224; gz += 24) {
+        const a = toLocal(-294, gz);
+        const b = toLocal(294, gz);
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
       }
@@ -319,45 +319,45 @@ export function Minimap({
       // 4. Sidewalks / Concrete Curbs Framing Every Street
       ctx.fillStyle = '#1d2534';
       for (const rx of ROAD_XS) {
-        const sw = (rx === 0 ? 18 : 14) + 5.5;
-        const top = toLocal(rx - sw / 2, -180);
-        ctx.fillRect(top.x, top.y, sw * scale, 360 * scale);
+        const sw = (rx === 0 ? 20 : Math.abs(rx) === 72 ? 11 : 14) + 5.5;
+        const top = toLocal(rx - sw / 2, -240);
+        ctx.fillRect(top.x, top.y, sw * scale, 480 * scale);
       }
       for (const rz of ROAD_ZS) {
-        const sh = (rz === 0 ? 18 : 14) + 5.5;
-        const left = toLocal(-220, rz - sh / 2);
-        ctx.fillRect(left.x, left.y, 440 * scale, sh * scale);
+        const sh = (rz === 0 ? 16 : Math.abs(rz) === 62 ? 11.6 : 14) + 5.5;
+        const left = toLocal(-294, rz - sh / 2);
+        ctx.fillRect(left.x, left.y, 588 * scale, sh * scale);
       }
 
       // 5. Asphalt Roadbeds & Boulevards
       ctx.fillStyle = '#283142';
       for (const rx of ROAD_XS) {
-        const rw = rx === 0 ? 18 : 14;
-        const top = toLocal(rx - rw / 2, -180);
-        ctx.fillRect(top.x, top.y, rw * scale, 360 * scale);
+        const rw = rx === 0 ? 20 : Math.abs(rx) === 72 ? 11 : 14;
+        const top = toLocal(rx - rw / 2, -240);
+        ctx.fillRect(top.x, top.y, rw * scale, 480 * scale);
       }
       for (const rz of ROAD_ZS) {
-        const rh = rz === 0 ? 18 : 14;
-        const left = toLocal(-220, rz - rh / 2);
-        ctx.fillRect(left.x, left.y, 440 * scale, rh * scale);
+        const rh = rz === 0 ? 16 : Math.abs(rz) === 62 ? 11.6 : 14;
+        const left = toLocal(-294, rz - rh / 2);
+        ctx.fillRect(left.x, left.y, 588 * scale, rh * scale);
       }
 
-      // Subtle dashed lane dividers on secondary streets
+      // Subtle dashed lane dividers on secondary & outer ring streets
       ctx.save();
       ctx.strokeStyle = 'rgba(203, 213, 225, 0.18)';
       ctx.lineWidth = 0.75;
       ctx.setLineDash([3.5, 4]);
-      for (const rx of [-152, -72, 72, 152]) {
-        const a = toLocal(rx, -180);
-        const b = toLocal(rx, 180);
+      for (const rx of [-228, -148, -72, 72, 148, 228]) {
+        const a = toLocal(rx, -240);
+        const b = toLocal(rx, 240);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
       }
-      for (const rz of [-112, 112]) {
-        const a = toLocal(-220, rz);
-        const b = toLocal(220, rz);
+      for (const rz of [-188, -112, -62, 62, 112, 188]) {
+        const a = toLocal(-294, rz);
+        const b = toLocal(294, rz);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -370,14 +370,14 @@ export function Minimap({
       ctx.lineWidth = 0.75;
       const dblOff = Math.max(0.65, 0.7 * scale);
       ctx.beginPath();
-      const n0 = toLocal(0, -180);
-      const s0 = toLocal(0, 180);
+      const n0 = toLocal(0, -240);
+      const s0 = toLocal(0, 240);
       ctx.moveTo(n0.x - dblOff, n0.y);
       ctx.lineTo(s0.x - dblOff, s0.y);
       ctx.moveTo(n0.x + dblOff, n0.y);
       ctx.lineTo(s0.x + dblOff, s0.y);
-      const w0 = toLocal(-220, 0);
-      const e0 = toLocal(220, 0);
+      const w0 = toLocal(-294, 0);
+      const e0 = toLocal(294, 0);
       ctx.moveTo(w0.x, w0.y - dblOff);
       ctx.lineTo(e0.x, e0.y - dblOff);
       ctx.moveTo(w0.x, w0.y + dblOff);
@@ -508,12 +508,29 @@ export function Minimap({
         }
       }
 
-      // 8. Road-Snapped GPS Route Line (Hustle Gold or Street Event Amber)
-      const gpsTarget = d.hustleWaypoint
-        ? { x: d.hustleWaypoint.x, z: d.hustleWaypoint.z, color: '#facc15', glow: 'rgba(250, 204, 21, 0.28)' }
-        : d.activeEvent
-          ? { x: d.activeEvent.x, z: d.activeEvent.z, color: '#fb923c', glow: 'rgba(251, 146, 60, 0.28)' }
-          : null;
+      // 8. Road-Snapped GPS Route Line (Custom Pin Cyan, Hustle Gold, or Street Event Amber)
+      const gpsTarget = d.customWaypoint
+        ? {
+            x: d.customWaypoint.x,
+            z: d.customWaypoint.z,
+            color: '#22d3ee',
+            glow: 'rgba(34, 211, 238, 0.28)',
+          }
+        : d.hustleWaypoint
+          ? {
+              x: d.hustleWaypoint.x,
+              z: d.hustleWaypoint.z,
+              color: '#facc15',
+              glow: 'rgba(250, 204, 21, 0.28)',
+            }
+          : d.activeEvent
+            ? {
+                x: d.activeEvent.x,
+                z: d.activeEvent.z,
+                color: '#fb923c',
+                glow: 'rgba(251, 146, 60, 0.28)',
+              }
+            : null;
 
       if (gpsTarget) {
         const route = computeStreetRoute(d.playerX, d.playerZ, gpsTarget.x, gpsTarget.z);
@@ -638,6 +655,37 @@ export function Minimap({
 
           ctx.rotate(-d.playerYaw);
           ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.moveTo(0, -6);
+          ctx.lineTo(5.5, 0);
+          ctx.lineTo(0, 6);
+          ctx.lineTo(-5.5, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#090b10';
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 12b. Player-Placed Custom Cyan GPS Waypoint Pin
+      if (d.customWaypoint) {
+        const cwp = d.customWaypoint;
+        const p = toLocal(cwp.x, cwp.z);
+        if (Math.abs(p.x) <= cullPad && Math.abs(p.y) <= cullPad) {
+          const pulseR = 5.5 + ((t * 14) % 9);
+          const pulseAlpha = Math.max(0, 1 - (pulseR - 5.5) / 9);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.strokeStyle = `rgba(34, 211, 238, ${pulseAlpha * 0.78})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.rotate(-d.playerYaw);
+          ctx.fillStyle = '#22d3ee';
           ctx.beginPath();
           ctx.moveTo(0, -6);
           ctx.lineTo(5.5, 0);
@@ -988,6 +1036,30 @@ export function Minimap({
         }
       }
 
+      // Edge-clamped Custom Cyan GPS Waypoint indicator
+      if (d.customWaypoint) {
+        const delta = worldToScreenDelta(d.customWaypoint.x, d.customWaypoint.z);
+        const edge = clampToRadarEdge(cx, cy, delta.sx, delta.sy, mapW, mapH, 10, 10);
+        if (edge.clamped) {
+          const ang = Math.atan2(delta.sy, delta.sx);
+          ctx.save();
+          ctx.translate(edge.x, edge.y);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#22d3ee';
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(-3.8, -4.3);
+          ctx.lineTo(-1.8, 0);
+          ctx.lineTo(-3.8, 4.3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#090b10';
+          ctx.lineWidth = 1.15;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       // 20. Classic GTA-V Rotating True-North Rim Badge ("N")
       const northDirX = Math.sin(d.playerYaw) * 999;
       const northDirY = -Math.cos(d.playerYaw) * 999;
@@ -1060,15 +1132,19 @@ export function Minimap({
   const cardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const headingLabel = cardinals[Math.round(headingDeg / 45) % 8];
 
-  const activeGpsDist = data.hustleWaypoint
+  const activeGpsDist = data.customWaypoint
     ? Math.round(
-        Math.hypot(data.hustleWaypoint.x - data.playerX, data.hustleWaypoint.z - data.playerZ)
+        Math.hypot(data.customWaypoint.x - data.playerX, data.customWaypoint.z - data.playerZ)
       )
-    : data.activeEvent
+    : data.hustleWaypoint
       ? Math.round(
-          Math.hypot(data.activeEvent.x - data.playerX, data.activeEvent.z - data.playerZ)
+          Math.hypot(data.hustleWaypoint.x - data.playerX, data.hustleWaypoint.z - data.playerZ)
         )
-      : null;
+      : data.activeEvent
+        ? Math.round(
+            Math.hypot(data.activeEvent.x - data.playerX, data.activeEvent.z - data.playerZ)
+          )
+        : null;
 
   return (
     <div className="pointer-events-auto flex flex-col gap-1 w-full select-none">
@@ -1085,11 +1161,17 @@ export function Minimap({
       >
         <canvas ref={canvasRef} className="block w-full h-full" />
 
-        {/* Top-Left Live GPS Distance (only when Hustle or Street Event is active) */}
+        {/* Top-Left Live GPS Distance (Custom Pin, Hustle, or Street Event) */}
         {activeGpsDist !== null && (
           <div
             className="absolute top-1.5 left-2 font-mono-num text-[10px] font-bold tracking-wider drop-shadow-[0_1px_3px_rgba(0,0,0,0.98)]"
-            style={{ color: data.hustleWaypoint ? '#facc15' : '#fb923c' }}
+            style={{
+              color: data.customWaypoint
+                ? '#22d3ee'
+                : data.hustleWaypoint
+                ? '#facc15'
+                : '#fb923c',
+            }}
           >
             {activeGpsDist}m
           </div>

@@ -17,15 +17,21 @@
     "electron:start": "vite build && electron .",
     "build:exe": "vite build && electron-builder --win portable",
     "build:exe:portable": "vite build && electron-builder --win portable",
-    "build:exe:installer": "vite build && electron-builder --win nsis"
+    "build:exe:installer": "vite build && electron-builder --win nsis",
+    "test:rust": "cargo test --manifest-path rust-game/Cargo.toml -p zone6-core",
+    "build:rust:exe": "npm run build:offline && cargo build --release --manifest-path rust-game/Cargo.toml"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@recast-navigation/core": "^0.44.0",
+    "@recast-navigation/generators": "^0.44.0",
+    "@recast-navigation/three": "^0.44.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "jolt-physics": "^1.1.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",

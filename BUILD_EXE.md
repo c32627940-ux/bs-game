@@ -1,52 +1,44 @@
-# Zone 6: ATL Trenches — Windows Play & Portable `.exe` Guide
+# Zone 6: ATL Trenches — Native Rust `.exe` & Windows Play Guide
 
-You have **three ways** to run or package **Zone 6: ATL Trenches** on Windows after extracting the ZIP file:
-
----
-
-## Option 1 — Instant Play (Zero Install, No Node.js Needed)
-
-1. Extract the entire ZIP file to a folder on your PC.
-2. Double-click **`PLAY_GAME.bat`**.
-3. The game launches immediately in a standalone desktop app window using built-in Windows PowerShell + Microsoft Edge/Chrome and the pre-compiled files in `offline-game/`.
-
-- Works completely offline with no Node.js or extra software required.
-- Settings and controls save automatically in `%LOCALAPPDATA%\Zone6ATLTrenches\AppProfile`.
-- Press **F11** in-game for fullscreen. When you close the game window, the local launcher closes automatically.
+The game's core simulation, weapons/ballistics (including the **AR-P Binary Trigger**), Atlanta Zone 6 world/hideouts (including the **Grape Street Recording Studio** & turf hangout seats), realistic **APD Police & Fulton County Jail**, **driveable vehicles**, **NPC hangout AI**, and **Black Market economy** have been rewritten in **Rust** inside the `rust-game/` Cargo workspace and packaged into a standalone native Windows `.exe` (~6 MB, zero Electron bloat).
 
 ---
 
-## Option 2 — Build a Single Portable `.exe` Locally
+## Option 1 — Build the Native Rust `.exe` Locally (Recommended)
 
-1. Extract the entire ZIP file.
-2. Double-click **`BUILD_PORTABLE_EXE.bat`**.
-   - If Node.js is not installed on your PC yet, the script offers to install **Node.js LTS** automatically via Windows `winget` (or opens `https://nodejs.org/`).
-3. Once Node.js is ready, the script installs packages and compiles a standalone single-file executable:
+1. Extract the ZIP folder to your PC.
+2. Double-click **`BUILD_RUST_EXE.bat`**.
+   - If Rust is not installed yet, the script offers to install Rust (`rustup`) automatically via Windows `winget`.
+   - No Node.js installation is required — the pre-built GPU assets in `offline-game/` are embedded directly inside the Rust binary via `rust-embed`.
+3. The script runs `zone6-core` unit tests and compiles:
    ```
-   release\Zone6-ATL-Trenches-Portable-1.0.0.exe
+   release\Zone6-ATL-Trenches-Rust.exe
    ```
-4. The `release\` folder opens automatically in File Explorer. You can copy that single `.exe` anywhere and run it with no installation.
+4. Copy that single `.exe` anywhere and double-click to play! Native saves persist in `%LOCALAPPDATA%\Zone6ATLTrenches\rust_save.json`. Press **F11** in-game for borderless fullscreen.
 
-*(Optional manual commands if you already have Node.js:)*
+*(Manual Cargo commands if you already have Rust installed:)*
 ```bash
-npm install
-npm run build:exe:portable
+cargo test --manifest-path rust-game/Cargo.toml -p zone6-core
+cargo build --release --manifest-path rust-game/Cargo.toml
 ```
 
 ---
 
-## Option 3 — Download a Prebuilt Portable `.exe` via GitHub Actions (No Local Tools)
+## Option 2 — Download a Prebuilt Rust `.exe` via GitHub Actions (No Local Tools)
 
-1. Push this project to a GitHub repository.
-2. Open the **Actions** tab and run **Build Windows Portable EXE** (or push to `main` / `master` — it runs automatically on Microsoft's `windows-latest` runner).
-3. Download the **`Zone6-ATL-Trenches-Portable-Windows-EXE`** artifact from the finished workflow run and extract the portable `.exe`.
-4. Pushing a version tag like `v1.0.0` automatically publishes a GitHub Release with the `.exe` attached.
+1. Push this project to GitHub.
+2. Open the **Actions** tab and run **Build Windows Portable EXE** (runs on `windows-latest` with Rust stable).
+3. Download **`Zone6-ATL-Trenches-Rust-Windows-EXE`** from the finished workflow run to get `Zone6-ATL-Trenches-Rust.exe`.
 
 ---
 
-## Updating `offline-game/` After Code Changes
+## Option 3 — Instant Play Without Compiling Anything
 
-If you edit the game's source code and want `PLAY_GAME.bat` to include your latest changes:
-```bash
-npm run build:offline
-```
+Double-click **`PLAY_GAME.bat`** to launch immediately offline using built-in Windows Edge/Chrome WebView with no installs.
+
+---
+
+## Rust Workspace Architecture (`rust-game/`)
+
+- `rust-game/crates/zone6-core`: Pure Rust game simulation (`types.rs`, `weapons.rs`, `world.rs`, `economy.rs`, `police_prison.rs`, `vehicles.rs`, `npcs.rs`, `engine.rs`).
+- `rust-game/crates/zone6-desktop`: Native Win32 `.exe` host (`tao` + `wry` + `rust-embed`) embedding `offline-game/` over a custom `zone6://` protocol with live JSON IPC bridging into `Zone6Engine`.

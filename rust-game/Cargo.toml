@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zone6-core",
+    "crates/zone6-desktop",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+authors = ["Zone 6: ATL Trenches"]
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

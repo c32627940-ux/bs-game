@@ -41,7 +41,109 @@ export type StoreItemId =
   | 'hollow_points'
   | 'tactical_grip'
   | 'adrenaline'
-  | 'painkiller_drip';
+  | 'painkiller_drip'
+  | 'spray_can'
+  | 'jerry_can';
+
+export type RpOutfitId =
+  | 'crew_classic'
+  | 'all_black'
+  | 'ice_white'
+  | 'camo_olive'
+  | 'burgundy_velour'
+  | 'gold_drip';
+
+export type RpChainId = 'none' | 'silver_cuban' | 'gold_cuban' | 'iced_pendant';
+
+export type RpHatId = 'default' | 'fitted_cap' | 'durag' | 'gold_shades';
+
+export type RpWalkStyle = 'standard' | 'strut' | 'lowkey';
+
+export type RpChatMode = 'say' | 'me' | 'do' | 'shout';
+
+export type CrewOrderMode = 'follow' | 'guard' | 'aggressive';
+
+export interface PlayerDripConfig {
+  outfit: RpOutfitId;
+  chain: RpChainId;
+  hat: RpHatId;
+  walkStyle: RpWalkStyle;
+  streetBio: string;
+}
+
+export interface RpInventory {
+  streetPacks: number;
+  sprayCans: number;
+  backwoods: number;
+  doubleCups: number;
+  wingBoxes: number;
+  jerryCans: number;
+}
+
+export interface RpChargeRecord {
+  charge: string;
+  count: number;
+  lastZone: string;
+}
+
+export interface RpStats {
+  diceWon: number;
+  diceLost: number;
+  diceNetCash: number;
+  tagsSprayed: number;
+  packsFlipped: number;
+  hoopsMade: number;
+  hoopsBestStreak: number;
+  carsWashed: number;
+  carsCustomized: number;
+  dirtyLaundered: number;
+}
+
+export interface NpcInteractionOption {
+  keyNum: string;
+  id: string;
+  label: string;
+  sublabel: string;
+  accent: string;
+  disabled?: boolean;
+}
+
+export interface NpcInteractionMenu {
+  targetId: string;
+  targetName: string;
+  targetRole: string;
+  faction: FactionId;
+  options: NpcInteractionOption[];
+}
+
+export interface CeeLoDiceState {
+  open: boolean;
+  opponentName: string;
+  opponentFaction: FactionId;
+  stake: number;
+  playerDice: [number, number, number] | null;
+  opponentDice: [number, number, number] | null;
+  playerLabel: string;
+  opponentLabel: string;
+  outcome: 'idle' | 'win' | 'loss' | 'push' | 'reroll';
+  statusLine: string;
+  streak: number;
+}
+
+export interface AutoCustomsState {
+  open: boolean;
+  mode: 'garage' | 'car_wash';
+  vehicleId: string;
+  vehicleName: string;
+  paintHex: string;
+  underglowHex: string | null;
+  armorLevel: number;
+  turboLevel: number;
+  hp: number;
+  maxHp: number;
+  fuel: number;
+  isStolen: boolean;
+}
 
 export interface StoreItemDef {
   id: StoreItemId;
@@ -213,15 +315,31 @@ export const STORE_CATALOG: Record<StoreItemId, StoreItemDef> = {
     cost: 150,
     accent: '#10b981',
   },
+  spray_can: {
+    id: 'spray_can',
+    label: '3-Pack Graffiti Spray Cans',
+    effect: '+3 Spray Cans · Press [K] to tag walls (+Turf & Rep)',
+    category: 'gear',
+    cost: 45,
+    accent: '#f43f5e',
+  },
+  jerry_can: {
+    id: 'jerry_can',
+    label: '5-Gallon Fuel Jerry Can',
+    effect: '+1 Jerry Can in Pockets · Refuels any ride +65%',
+    category: 'gear',
+    cost: 55,
+    accent: '#f59e0b',
+  },
 };
 
 export const SHOP_INVENTORIES: Record<ShopType, StoreItemId[]> = {
-  bodega: ['wings', 'drink', 'energy_drink', 'bandage', 'ski_mask', 'ammo'],
+  bodega: ['wings', 'drink', 'energy_drink', 'spray_can', 'jerry_can', 'ski_mask', 'ammo'],
   wings: ['wings', 'wing_combo', 'drink', 'fresh_cut', 'ski_mask'],
-  liquor: ['henny_flask', 'backwood', 'energy_drink', 'drink', 'clear_heat'],
-  armory: ['ammo', 'armor', 'heavy_armor', 'extended_mags', 'hollow_points', 'tactical_grip'],
+  liquor: ['henny_flask', 'backwood', 'energy_drink', 'spray_can', 'clear_heat'],
+  armory: ['ammo', 'armor', 'heavy_armor', 'extended_mags', 'hollow_points', 'tactical_grip', 'spray_can'],
   clinic: ['bandage', 'meds', 'painkiller_drip', 'adrenaline', 'armor'],
-  hideout_stash: ['ammo', 'armor', 'meds', 'backup', 'clear_heat', 'ski_mask'],
+  hideout_stash: ['ammo', 'armor', 'meds', 'backup', 'spray_can', 'jerry_can', 'clear_heat'],
 };
 
 export const SHOP_TYPE_META: Record<
@@ -244,6 +362,10 @@ export type EmoteId =
   | 'hands_up'
   | 'flex_cash'
   | 'chill'
+  | 'sit'
+  | 'smoke'
+  | 'drink'
+  | 'lay'
   | 'pushups';
 
 export type HandSignPose =
@@ -261,28 +383,28 @@ export const GANG_SIGN_INFO: Record<
   { name: string; shortLabel: string; description: string; shout: string }
 > = {
   westend: {
-    name: 'Grape C & Watts W',
-    shortLabel: 'Grape C · Watts W',
-    description: 'Stack the Grape C-claw and Watts W with West-Coast bounce',
-    shout: 'Grape Street Crips! Throwing up the C & Watts W on the row!',
+    name: 'Westside W & 4PF Stack',
+    shortLabel: 'Westside W · 4PF',
+    description: 'Stack the Westside W and 4PF pocket sign with Bankhead bounce',
+    shout: 'Westside 4PF! Throwing up the W on Bankhead & Hollowell!',
   },
   eastside: {
-    name: '4th St. 4-Up & P-Stack',
-    shortLabel: '4-Up · Piru P',
-    description: 'Chest thump into 4-Up fingers and the Piru P-loop',
-    shout: '4th Street Piru! Throwing 4s up — we run these blocks!',
+    name: '4L Up & Zone 6 Stack',
+    shortLabel: '4L Up · Zone 6',
+    description: 'Chest thump into crisp 4L fingers and the Eastside Zone 6 stack',
+    shout: 'Zone 6 4L! Throwing 4s up on Bouldercrest — we run the Eastside!',
   },
   edgewood: {
-    name: 'Slime Slatt & Wipe-Nose',
+    name: 'YSL Slatt & Wipe-Nose',
     shortLabel: 'Slatt · Wipe-Nose',
-    description: 'Throw sharp Slatt horns with the ATL Slime wipe-nose sweep',
-    shout: 'ATL Slime! Slatt — wipe your nose on Edgewood Ave!',
+    description: 'Throw sharp Slatt horns with the Zone 3 Slime wipe-nose sweep',
+    shout: 'YSL Slime! Slatt — wipe your nose from Cleveland Ave to Edgewood!',
   },
   oldnatl: {
-    name: 'Hoover 3-Up & H-Cross',
-    shortLabel: 'Hoover 3s · H-Cross',
-    description: 'Lock the H-cross at the chest and snap out Hoover 30s 3-Up',
-    shout: 'Hoover 30s! Crossing H and throwing 3s up on the Southside!',
+    name: 'Southside 85 & A-Town Cross',
+    shortLabel: '85 South · A-Town',
+    description: 'Lock the A-Town cross at the chest and throw up Southside 85s',
+    shout: 'Southside 85s! Old Nat’l to College Park — we locked in!',
   },
 };
 
@@ -322,6 +444,8 @@ export interface NewsItem {
 }
 
 export type BlackMarketGearId =
+  | 'glock_switch_mod'
+  | 'arp_binary_mod'
   | 'ammo'
   | 'armor'
   | 'ski_mask'
@@ -339,8 +463,8 @@ export interface BlackMarketWeaponOffer {
 export const BLACK_MARKET_WEAPONS: BlackMarketWeaponOffer[] = [
   {
     id: 'glock_switch',
-    cost: 350,
-    tagline: 'Concealed 9mm full-auto switch · 33rd stick mag',
+    cost: 250,
+    tagline: 'Stock semi-auto 9mm G19 · add Switch in Mods for full-auto',
     tier: 'Starter',
   },
   {
@@ -358,7 +482,7 @@ export const BLACK_MARKET_WEAPONS: BlackMarketWeaponOffer[] = [
   {
     id: 'arp',
     cost: 950,
-    tagline: '5.56 AR pistol with live binary trigger [N]',
+    tagline: 'Stock semi-auto 5.56 AR pistol · add Binary Trigger in Mods',
     tier: 'Elite',
   },
 ];
@@ -368,42 +492,63 @@ export const BLACK_MARKET_GEAR: {
   label: string;
   desc: string;
   cost: number;
+  section: 'mod' | 'gear';
 }[] = [
   {
-    id: 'ammo',
-    label: 'Full Ammo Crate',
-    desc: 'Refill mags & reserve for all owned guns',
-    cost: 115,
+    id: 'glock_switch_mod',
+    label: 'G19 Auto Switch',
+    desc: 'Compact rear auto-sear switch · converts stock G19 to 22.5/s full-auto',
+    cost: 280,
+    section: 'mod',
   },
   {
-    id: 'armor',
-    label: 'Level IIIA Kevlar Vest',
-    desc: 'Restores ballistic armor up to 100',
-    cost: 140,
-  },
-  {
-    id: 'ski_mask',
-    label: 'Ski Mask / Shiesty',
-    desc: '-35% ATL Heat gain · Toggle [H]',
-    cost: 120,
+    id: 'arp_binary_mod',
+    label: 'ARP Binary Trigger',
+    desc: 'Fires on pull & release [N] with 16/s rapid binary cadence',
+    cost: 360,
+    section: 'mod',
   },
   {
     id: 'extended_mags',
-    label: 'Drum & Extended Mags',
-    desc: '+50% Mag Capacity & Reserve on all guns',
+    label: 'Extended & 33rd Stick Mags',
+    desc: 'Fits 33rd stick mag on G19 & +50% capacity on all guns',
     cost: 380,
+    section: 'mod',
   },
   {
     id: 'hollow_points',
     label: '+P Hollow-Point Rounds',
     desc: '+22% Bullet Damage on all guns',
     cost: 420,
+    section: 'mod',
   },
   {
     id: 'tactical_grip',
     label: 'Compensator & Grip Kit',
     desc: '-32% Recoil & tighter aim spread',
     cost: 340,
+    section: 'mod',
+  },
+  {
+    id: 'ammo',
+    label: 'Full Ammo Crate',
+    desc: 'Refill mags & reserve for all owned guns',
+    cost: 115,
+    section: 'gear',
+  },
+  {
+    id: 'armor',
+    label: 'Level IIIA Kevlar Vest',
+    desc: 'Restores ballistic armor up to 100',
+    cost: 140,
+    section: 'gear',
+  },
+  {
+    id: 'ski_mask',
+    label: 'Ski Mask / Shiesty',
+    desc: '-35% ATL Heat gain · Toggle [H]',
+    cost: 120,
+    section: 'gear',
   },
 ];
 
@@ -421,6 +566,9 @@ export interface DrivingVehicleHud {
   radioStation: string;
   hp: number;
   maxHp: number;
+  fuel: number; // 0..100
+  armorLevel: number;
+  turboLevel: number;
   headlightsOn: boolean;
   sirenOn: boolean;
   canSiren: boolean;
@@ -445,7 +593,12 @@ export interface NearbyRpPrompt {
     | 'prison_work'
     | 'prison_meal'
     | 'vehicle_enter'
-    | 'vehicle_carjack';
+    | 'vehicle_carjack'
+    | 'car_wash'
+    | 'gas_pump'
+    | 'auto_customs'
+    | 'basketball_hoop'
+    | 'trap_table';
   label: string;
   sublabel: string;
   targetId?: string;
@@ -518,38 +671,38 @@ export const GANG_ORDER: GangId[] = ['westend', 'eastside', 'edgewood', 'oldnatl
 export const GANGS: Record<GangId, GangConfig> = {
   westend: {
     id: 'westend',
-    name: 'Grape Street Crips',
-    shortName: 'GRAPE',
-    blockName: 'Grape St. Row',
-    streetName: 'Grape St. & Bankhead NW',
-    districtTag: 'East Row · Grape Purple',
-    tagline: 'Grape purple custom rides, Bankhead walk-ups, 24H Liquor, and Grape St. Crib HQ.',
-    primaryHex: '#9333EA',
-    primaryColor: 0x7e22ce,
-    secondaryColor: 0x16111f,
-    accentHex: '#C084FC',
-    underglowHex: 0xa855f7,
-    carColor: 0x581c87,
+    name: 'Westside 4PF',
+    shortName: '4PF',
+    blockName: 'Bankhead Row',
+    streetName: 'Hollowell Pkwy & West End NW',
+    districtTag: 'Zone 1 Westside · Royal Blue',
+    tagline: 'Royal blue Bankhead Scat Packs, West End walk-ups, 24H Liquor, and 4PF Studio Crib HQ.',
+    primaryHex: '#2563EB',
+    primaryColor: 0x1d4ed8,
+    secondaryColor: 0x0f172a,
+    accentHex: '#60A5FA',
+    underglowHex: 0x3b82f6,
+    carColor: 0x1e3a8a,
     spawnCenter: { x: 92, z: 0 },
     npcNames: [
-      'Grape Loc',
-      'Lil Watts',
-      'Big G-Loc',
-      'C-Loc 103',
-      'P-Nut',
-      'Baby Grape',
-      'Tray Loc',
-      'Scoop G',
+      'Bankhead Loc',
+      'Lil Westside',
+      'Hollowell Jay',
+      'Big 4PF',
+      'Oakland Dre',
+      'Baby Bank',
+      'Meech NW',
+      'Slick Beezy',
     ],
   },
   eastside: {
     id: 'eastside',
-    name: '4th Street Pirus',
-    shortName: 'PIRU',
-    blockName: '4th St. Projects',
-    streetName: '4th St. & Bouldercrest SE',
-    districtTag: 'West Blocks · Piru Red',
-    tagline: 'Red brick projects, burn-barrel alleys, basketball courts, and 4th St. Piru HQ.',
+    name: 'Zone 6 4L',
+    shortName: '4L',
+    blockName: 'Bouldercrest Rd',
+    streetName: 'Bouldercrest & Glenwood SE',
+    districtTag: 'Zone 6 Eastside · Crimson Red',
+    tagline: 'Red brick projects, burn-barrel cuts, Kirkwood trap houses, and Zone 6 4L HQ.',
     primaryHex: '#DC2626',
     primaryColor: 0xb91c1c,
     secondaryColor: 0x191315,
@@ -558,24 +711,24 @@ export const GANGS: Record<GangId, GangConfig> = {
     carColor: 0x7f1d1d,
     spawnCenter: { x: -92, z: 0 },
     npcNames: [
-      'Big Piru',
-      '4th St. Tre',
-      'Red Flame',
-      'Lil B-Red',
-      'Zay Piru',
-      'D-Block',
-      'Rico 4th',
-      'Slick Tone',
+      'Big 6',
+      'Eastside Tre',
+      'Bouldercrest Kev',
+      'Lil Savage',
+      'Zay 4L',
+      'Glenwood D',
+      'Rico Zone 6',
+      'Redline Tone',
     ],
   },
   edgewood: {
     id: 'edgewood',
-    name: 'ATL Slime',
-    shortName: 'SLIME',
-    blockName: 'Slime Midtown',
-    streetName: 'Edgewood Ave NE',
-    districtTag: 'North City · Slime Green',
-    tagline: 'North boulevard corner market, mid-rise brick rows, El-Train station, and ATL Slime Loft HQ.',
+    name: 'YSL Slime',
+    shortName: 'YSL',
+    blockName: 'Edgewood & Zone 3',
+    streetName: 'Edgewood Ave & Cleveland NE',
+    districtTag: 'Zone 3 Midtown · Slime Green',
+    tagline: 'North boulevard corner market, mid-rise brick rows, MARTA station, and YSL Slime Loft HQ.',
     primaryHex: '#16A34A',
     primaryColor: 0x15803d,
     secondaryColor: 0x111a14,
@@ -585,37 +738,39 @@ export const GANGS: Record<GangId, GangConfig> = {
     spawnCenter: { x: 0, z: -132 },
     npcNames: [
       'Slimeball',
-      'Lil Gunna',
+      'Lil Spider',
       'Green Dot',
-      'Northside Jay',
+      'Bleveland Jay',
       'Trey Slime',
       'Marlo ATL',
       'Spazz G',
+      'Yung Slatt',
     ],
   },
   oldnatl: {
     id: 'oldnatl',
-    name: 'Hoover 30s',
-    shortName: 'HOOVER',
-    blockName: 'Hoover 30s Strip',
-    streetName: 'Hoover Ave & Old Nat’l S',
-    districtTag: 'Southside · Hoover Orange',
-    tagline: 'Southside quick stop, car wash cuts, warehouse alleys, and Hoover 30s Trap HQ.',
-    primaryHex: '#F97316',
-    primaryColor: 0xea580c,
-    secondaryColor: 0x1f140d,
-    accentHex: '#FB923C',
-    underglowHex: 0xf97316,
-    carColor: 0x9a3412,
+    name: 'Southside 85s',
+    shortName: '85S',
+    blockName: 'Old Nat’l Strip',
+    streetName: 'Old National Hwy & Camp Creek S',
+    districtTag: 'Zone 4 Southside · Black & Gold',
+    tagline: 'Old National quick stop, Mechanicsville Customs, warehouse alleys, and Southside 85s HQ.',
+    primaryHex: '#EAB308',
+    primaryColor: 0xca8a04,
+    secondaryColor: 0x1c1910,
+    accentHex: '#FACC15',
+    underglowHex: 0xfacc15,
+    carColor: 0x854d0e,
     spawnCenter: { x: 0, z: 132 },
     npcNames: [
-      'Groove 30',
-      'Orange Rag',
-      'Hoover Bo',
-      'Lil 30',
-      'Mook H30',
-      'Choppa 30',
-      'Killa Kev',
+      'Southside Bo',
+      'Old Nat’l Kev',
+      '85 Mook',
+      'College Park Dre',
+      'Camp Creek Rico',
+      'Lil Riverdale',
+      'Choppa 85',
+      'Big South',
     ],
   },
 };
@@ -677,13 +832,35 @@ export interface WeaponSpec {
   soundRadius: number; // meters that gunfire alerts rivals
 }
 
+export const GLOCK_SWITCH_MOD_STATS = {
+  name: 'Glock 19 Switch',
+  shortName: 'G19 Switch',
+  category: '9mm Full-Auto Switch',
+  fireRate: 22.5,
+  automatic: true,
+  magSize: 33,
+  maxReserve: 198,
+  spreadHip: 0.031,
+  spreadAds: 0.0082,
+  recoilPitch: 0.0155,
+  recoilYaw: 0.0095,
+} as const;
+
+export const ARP_BINARY_MOD_STATS = {
+  name: 'AR-P 5.56 Binary',
+  shortName: 'AR-P Binary',
+  category: '5.56 Binary Trigger',
+  fireRate: 16.0,
+  binaryTrigger: true,
+} as const;
+
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   glock_switch: {
     id: 'glock_switch',
     slot: 2,
-    name: 'Glock 19 Switch',
-    shortName: 'G19 Switch',
-    category: '9mm Full-Auto Switch',
+    name: 'Glock 19',
+    shortName: 'G19',
+    category: '9mm Semi-Auto',
     damage: 34,
     headshotInstaKill: true,
     armorPenetration: 0.38,
@@ -691,20 +868,20 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     falloffEnd: 68,
     minDamageMult: 0.52,
     adsFov: 54,
-    fireRate: 22.5,
-    automatic: true,
-    magSize: 33,
-    maxReserve: 198,
-    reloadTime: 1.32,
-    spreadHip: 0.031,
-    spreadAds: 0.0082,
-    recoilPitch: 0.0155,
-    recoilYaw: 0.0095,
+    fireRate: 7.8,
+    automatic: false,
+    magSize: 17,
+    maxReserve: 136,
+    reloadTime: 1.24,
+    spreadHip: 0.022,
+    spreadAds: 0.0054,
+    recoilPitch: 0.0125,
+    recoilYaw: 0.0052,
     pellets: 1,
     range: 95,
     moveSpeedMult: 1.07,
     tracerColor: 0xffd27a,
-    soundRadius: 52,
+    soundRadius: 50,
   },
   draco: {
     id: 'draco',
@@ -737,9 +914,9 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   arp: {
     id: 'arp',
     slot: 3,
-    name: 'AR-P 5.56 Binary',
-    shortName: 'AR-P Binary',
-    category: '5.56 Binary Trigger',
+    name: 'AR-P 5.56',
+    shortName: 'AR-P 5.56',
+    category: '5.56 Semi-Auto',
     damage: 44,
     headshotInstaKill: true,
     armorPenetration: 0.68,
@@ -747,9 +924,9 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     falloffEnd: 140,
     minDamageMult: 0.82,
     adsFov: 40,
-    fireRate: 16.0,
+    fireRate: 6.4,
     automatic: false,
-    binaryTrigger: true,
+    binaryTrigger: false,
     magSize: 30,
     maxReserve: 180,
     reloadTime: 1.7,
@@ -886,6 +1063,7 @@ export interface MinimapData {
   helicopter: MinimapMovingActor | null;
   activeEvent: { type: StreetEventType; faction: GangId; x: number; z: number } | null;
   hustleWaypoint: { x: number; z: number; label: string } | null;
+  customWaypoint: { x: number; z: number; label: string } | null;
   buildings: MinimapBuilding[];
   stores: StoreLocation[];
   hideouts: HideoutLocation[];
@@ -893,11 +1071,38 @@ export interface MinimapData {
   territories: TerritoryZone[];
 }
 
+export interface CapturedPhoto {
+  id: string;
+  dataUrl: string;
+  zone: string;
+  timestamp: string;
+  caption: string;
+}
+
+export interface RingSecuritySnapshot {
+  hqName: string;
+  nearbyRivals: number;
+  nearestThreatDist: number | null;
+  homiesGuarding: number;
+  activeAlert: string | null;
+}
+
 export interface CombatPopup {
   id: number;
   label: string;
   sublabel?: string;
   accent: string;
+  opacity: number;
+}
+
+export interface WorldSpeechBubble {
+  id: string;
+  speaker: string;
+  text: string;
+  accent: string;
+  screenX: number; // 0..100 viewport %
+  screenY: number; // 0..100 viewport %
+  scale: number;
   opacity: number;
 }
 
@@ -999,6 +1204,8 @@ export interface HudSnapshot {
   workoutBuffTimer: number;
   effectiveMagSize: number;
   upgrades: {
+    glockSwitch: boolean;
+    arpBinary: boolean;
     extendedMags: boolean;
     hollowPoints: boolean;
     tacticalGrip: boolean;
@@ -1015,5 +1222,23 @@ export interface HudSnapshot {
   slowMoActive: boolean;
   districtReveal: DistrictReveal | null;
   radioToast: string | null;
+  worldBubbles: WorldSpeechBubble[];
+  ringSecurity: RingSecuritySnapshot;
+  studioBeatPlaying: boolean;
+  studioBeatIndex: number;
+  // Expanded Immersive Roleplay Systems
+  dirtyCash: number;
+  rpHubOpen: boolean;
+  rpChatOpen: boolean;
+  playerDrip: PlayerDripConfig;
+  ownedDrip: { outfits: RpOutfitId[]; chains: RpChainId[]; hats: RpHatId[] };
+  rpInventory: RpInventory;
+  rpStats: RpStats;
+  rapSheet: RpChargeRecord[];
+  crewOrderMode: CrewOrderMode;
+  npcInteractionMenu: NpcInteractionMenu | null;
+  diceGame: CeeLoDiceState;
+  autoCustoms: AutoCustomsState | null;
+  hoopsStreak: number;
   minimap: MinimapData;
 }
