@@ -1,0 +1,12 @@
+build
+shots
+.run
+.port
+tools/node_modules
+orig.js
+pretty.js
+desktop/app/site
+desktop/voices
+desktop/out
+site/assets/index-iWL-9J1p.js
+site/assets/*.mp3
